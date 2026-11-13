@@ -24,6 +24,7 @@
 
 /* WiseConnect SDK Includes */
 #include "sl_net.h"
+#include "siw917_wifi_config.h"
 #include "sl_wifi.h"
 #include "sl_net_wifi_types.h"
 #include "sl_http_server.h"
@@ -3422,7 +3423,7 @@ int wifi_http_test_start(void)
     DEBUGOUT("[Diag] If output stops here, sl_net_init() is hanging in rsi_waitfor_boardready()!\n");
     DEBUGOUT("[Diag] Look for TA_is_active=1 above - that's the root cause!\n");
 
-    status = sl_net_init(SL_NET_WIFI_AP_INTERFACE, NULL, NULL, NULL);
+    status = sl_net_init(SL_NET_WIFI_AP_INTERFACE, SIW917_WIFI_AP_CONFIG, NULL, NULL);
     DEBUGOUT("[Diag] sl_net_init() returned! status = 0x%lX\n", (unsigned long)status);
     if (status != SL_STATUS_OK) {
       DEBUGOUT("ERROR: sl_net_init failed: 0x%lX\n", status);

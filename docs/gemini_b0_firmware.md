@@ -81,7 +81,7 @@ and `third_party\mavlink_c_library_v2` -> the same folders in `wifi_gspi_tx_clea
 - mLRS was proven single-radio; on this board both radios receive (diversity) and both transmit telemetry at once (as this port's ELRS RX already does).
 - LR2021 driver fast paths were tuned on the receiver. The TX-side turnaround on LR2021 is unmeasured.
 - 2.4 GHz FSK for mLRS goes through ELRS's FEC rule (14-byte payload); use mLRS LoRa modes on 2.4 GHz.
-- SDK target is still `SIWG917Y111MGABA` / `brd2708a`; the Veda carries the same SiWG917M SoC with 8 MB flash, not confirmed by Ezurio.
+- Gemini builds target `SIWG917M111MGTBA` on `brd4338a` (see "Gemini B0 SDK target"); dev-kit builds still target `SIWG917Y111MGABA` / `brd2708a`. Ezurio does not name the exact SiWG917M OPN inside the Veda.
 - Flashing over USB (CP2105 -> ISP UART) is untried.
 
 ## Review fixes (2026-11-12)
@@ -377,3 +377,42 @@ Over SWD with a J-Link, NWP first, then the RX or TX image:
 `-d` names the chip inside the Veda module. Each build also writes
 `wifi_gspi_merged_isp.bin` for the UART bootloader (CP2105, GPIO_8/9); that
 path is untried.
+
+## Gemini B0 SDK target (2026-11-13)
+
+Gemini builds (`SIW917_BOARD=gemini_b0`: presets `gemini_b0_rx`, `tx-gemini-b0`)
+now use their own SDK project in `gemini_b0/`; dev-kit presets still use the
+root project, unchanged. `tools/gen_gemini_slc.py` writes
+`gemini_b0/wifi_gspi_merged.slcp` from the root slcp (one source list), runs
+`slc`, and makes the generated CMake paths relative to its own file.
+`cmake_gcc/CMakeLists.txt` includes it when `SIW917_BOARD=gemini_b0`.
+
+| | Dev kit (root) | Gemini B0 (`gemini_b0/`) |
+|---|---|---|
+| Chip / board component | SIWG917Y111MGABA / BRD2708A | SIWG917M111MGTBA / BRD4338A (same chip, common in-package flash, no PSRAM) |
+| Flash / RAM map | 0x8202000 + 0x1FE000 / 0x4FBF4 | the same |
+| M4 32 kHz (LF-FSM) | external oscillator on UULP_GPIO_3 | RC (`sl_si91x_lf_fsm_clock_sel.h`) |
+| NWP sleep clock, bits 23:22 | bypass on UULP_GPIO_3 | RC (`siw917_wifi_config.c`) |
+| Wi-Fi/BLE RF switch, bits 30:29 | integrated (Y module) | integrated, set explicitly (`siw917_wifi_config.c`) |
+
+Why: the Veda SL917 has a SiWG917M chip with common in-package flash and no
+PSRAM; BRD4338A is Silicon Labs' board with that combination and the same
+memory map. The module has no 32 kHz crystal, and Y101 (32.768 kHz oscillator
+on UULP_GPIO_3) is unfitted, so the dev-kit target pointed both the M4 and the
+NWP at a pin with nothing on it. Ezurio allows the internal RC clock without
+Wi-Fi/BLE power save (this firmware uses none); it asks for the external clock
+only for power-save use. If Y101 is fitted later, the external-oscillator
+setup has to come back for Gemini (not done).
+
+`gemini_b0/config/` carries the project's values from `config/` (AP name and
+password, USART0/UART1 DMA and routes, SCT clock, timer and GSPI `*_UC`),
+merged against the SDK templates; `pin_config.h` is copied from `config/` on
+every generation. BRD4338A's board init drives the same pins as BRD2708A's
+(ULP_GPIO_2, unconnected here, and GPIO_10, the green LED).
+
+Regenerate after changing the root slcp: `python tools/gen_gemini_slc.py`.
+
+Checked: all presets build; a compile-time check with each build's own flags
+confirms the Gemini builds get the SiWG917M common-flash target, no external
+oscillator, RC for both 32 kHz clocks and the integrated switch, and the dev-kit
+builds are unchanged; the radio hot path is still in RAM. Not run on hardware.

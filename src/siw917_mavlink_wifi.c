@@ -6,6 +6,7 @@
 #include "em_device.h"
 #include "rsi_debug.h"
 #include "sl_net.h"
+#include "siw917_wifi_config.h"
 #include "sl_net_wifi_types.h"
 #include "sl_si91x_socket.h"
 #include "sl_wifi.h"
@@ -205,7 +206,7 @@ static bool start_bridge(void)
   sl_status_t status;
 
   if (!device_initialized) {
-    status = sl_net_init(SL_NET_WIFI_AP_INTERFACE, NULL, NULL, NULL);
+    status = sl_net_init(SL_NET_WIFI_AP_INTERFACE, SIW917_WIFI_AP_CONFIG, NULL, NULL);
     if (status != SL_STATUS_OK) {
       DEBUGOUT("[MAVWIFI] NWP init failed: 0x%lX\n", (unsigned long)status);
       return false;

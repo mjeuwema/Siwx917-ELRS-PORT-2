@@ -28,6 +28,7 @@
 #endif
 
 #include "rsi_rom_clks.h"
+#include "siw917_wifi_config.h"
 
 /*******************************************************************************
  * Test Mode Selection (defined early for conditional includes)
@@ -622,7 +623,7 @@ static void elrs_main_task(void *argument) {
 
   /* Use AP interface since that's what we'll need later for OTA
    * This just initializes NWP - WiFi radio stays OFF until sl_net_up() */
-  status = sl_net_init(SL_NET_WIFI_AP_INTERFACE, NULL, NULL, NULL);
+  status = sl_net_init(SL_NET_WIFI_AP_INTERFACE, SIW917_WIFI_AP_CONFIG, NULL, NULL);
   if (status != SL_STATUS_OK) {
     DEBUGOUT("[ELRS_MAIN] ERROR: sl_net_init() failed: 0x%lX\n",
              (unsigned long)status);
@@ -990,7 +991,7 @@ void elrs_cpp_task(void *argument) {
    * CRITICAL: On SiWx917 with common flash, NVM3 requires NWP initialization
    */
   DEBUGOUT("[ELRS] Initializing NWP for config storage...\n");
-  status = sl_net_init(SL_NET_WIFI_AP_INTERFACE, NULL, NULL, NULL);
+  status = sl_net_init(SL_NET_WIFI_AP_INTERFACE, SIW917_WIFI_AP_CONFIG, NULL, NULL);
   if (status != SL_STATUS_OK) {
     DEBUGOUT("[ELRS] WARNING: sl_net_init() failed: 0x%lX\n",
              (unsigned long)status);

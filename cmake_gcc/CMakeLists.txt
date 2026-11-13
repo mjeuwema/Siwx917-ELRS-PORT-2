@@ -51,9 +51,17 @@ set(SIW917_ELRS_MAVLINK_DIR
     CACHE PATH "Path to the MAVLink c_library_v2 root used by upstream ELRS"
 )
 
-# Include the definition of the slc_wifi_gspi_merged target,
-# which contains the content of the SLC project
-include(wifi_gspi_merged.cmake)
+# Include the definition of the slc target for the selected board: the dev
+# kit's SDK project (SIWG917Y111MGABA on BRD2708A, generated in the repo root)
+# or Gemini B0's (SIWG917M111MGTBA on BRD4338A with the 32 kHz RC clock,
+# generated in gemini_b0/ by tools/gen_gemini_slc.py).
+if(SIW917_BOARD STREQUAL "gemini_b0")
+    include(${CMAKE_CURRENT_LIST_DIR}/../gemini_b0/cmake_gcc/wifi_gspi_merged.cmake)
+elseif(SIW917_BOARD STREQUAL "devkit")
+    include(wifi_gspi_merged.cmake)
+else()
+    message(FATAL_ERROR "Unknown SIW917_BOARD '${SIW917_BOARD}' (devkit or gemini_b0)")
+endif()
 
 # WiSeConnect 4.1.2 (the package folder name comes from slt; see
 # wifi_gspi_merged.cmake for the same path).
@@ -1023,6 +1031,8 @@ add_executable(wifi_gspi_merged
 target_sources(wifi_gspi_merged PRIVATE "../src/mlrs_key_web.c")
 # Chip-locked key storage, called from elrs_config.c (slc target)
 target_sources(slc PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src/mlrs_key_store.c")
+# Board RF switch and NWP sleep clock for Wi-Fi/BLE (slc target, like the callers)
+target_sources(slc PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src/siw917_wifi_config.c")
 # Project sources the slcp does not list. They used to be hand-added to the
 # generated wifi_gspi_merged.cmake, which slc rewrites on every generation.
 target_sources(slc PRIVATE
