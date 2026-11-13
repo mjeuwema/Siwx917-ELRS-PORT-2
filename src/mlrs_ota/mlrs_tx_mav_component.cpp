@@ -239,11 +239,13 @@ static bool extract_targets(uint32_t msgid, const uint8_t *p, uint8_t plen,
     *tcomp = p[31];
     return true;
   case MSG_COMMAND_INT:
-    if (plen < 34) {
+    /* COMMAND_INT: params 0-15, x 16, y 20, z 24, command 28, then
+     * target_system 30 and target_component 31 (32/33 are frame/current). */
+    if (plen < 32) {
       return false;
     }
-    *tsys = p[32];
-    *tcomp = p[33];
+    *tsys = p[30];
+    *tcomp = p[31];
     return true;
   default:
     return false;
@@ -363,16 +365,27 @@ static void finish_frame(void) {
     msgid = g_parse[5];
     payload = g_parse + 6;
   }
+  /* MAVLink 2 strips trailing zero bytes from payloads (e.g. COMMAND_LONG
+   * with confirmation=0, short PARAM ids). Restore them so the fixed-offset
+   * reads below see zeros and the length checks do not drop the message. */
+  uint8_t padded[64] = {0};
+  const uint8_t *fp = payload;
+  uint8_t flen = plen;
+  if (plen <= sizeof(padded)) {
+    memcpy(padded, payload, plen);
+    fp = padded;
+    flen = (uint8_t)sizeof(padded);
+  }
   uint8_t tsys = 0;
   uint8_t tcomp = 0;
-  const bool has_tgt = extract_targets(msgid, payload, plen, &tsys, &tcomp);
+  const bool has_tgt = extract_targets(msgid, fp, flen, &tsys, &tcomp);
   bool for_me = false;
   if (has_tgt) {
     for_me = (tsys == 0 || tsys == MAV_SYSID) &&
              (tcomp == 0 || tcomp == MAV_COMPID);
   }
   if (g_enabled && for_me) {
-    handle_frame(msgid, payload, plen, src_sys, src_comp);
+    handle_frame(msgid, fp, flen, src_sys, src_comp);
   }
   if (!g_enabled || !has_tgt || tsys == 0 || !for_me) {
     mlrs_mavlinkx_ingest_mav(g_parse, g_parse_n);

@@ -715,6 +715,18 @@ function(siw917_generate_lr1121_config_source input_file output_var)
         )
     endif()
     string(REPLACE "${old_stdby}" "${new_stdby}" source_text "${source_text}")
+    # mLRS configures 99-byte frames; upstream encodes into a 32-byte stack
+    # buffer (overflow on every mLRS TX). Header overrides in
+    # src/elrs_cpp/hal/upstream_lr1121_mlrs size rx_buf/RXdataBuffer to match.
+    set(old_txbuf "WORD_ALIGNED_ATTR uint8_t outBuffer[32] = {0};")
+    set(new_txbuf "WORD_ALIGNED_ATTR uint8_t outBuffer[128] = {0}; // SiW917: mLRS 99-byte frames")
+    string(FIND "${source_text}" "${old_txbuf}" txbuf_offset)
+    if(txbuf_offset EQUAL -1)
+        message(FATAL_ERROR
+            "SiW917 LR1121 TX buffer patch no longer matches ${input_file}"
+        )
+    endif()
+    string(REPLACE "${old_txbuf}" "${new_txbuf}" source_text "${source_text}")
     set(output_dir "${CMAKE_CURRENT_BINARY_DIR}/siw917_upstream_transport")
     set(output_file "${output_dir}/LR1121.cpp")
     file(MAKE_DIRECTORY "${output_dir}")
@@ -972,6 +984,13 @@ if(SIW917_ELRS_RADIO_LR2021)
             ELRS_LR2021_TCXO_STARTUP_MS=${ELRS_LR2021_TCXO_STARTUP_MS})
     endif()
     message(STATUS "Radio layer: LR2021 (${SIW917_LR2021_RADIO_DIR})")
+elseif(SIW917_ELRS_TARGET_TX AND SIW917_ELRS_USE_UPSTREAM_TX_MAIN)
+    # Upstream LR1121 driver headers with 128-byte RX buffers (mLRS frames are
+    # 99 bytes; upstream's 32/16 overflowed on every mLRS packet). The local
+    # src/elrs_cpp/lib/SX12xxDriverCommon.h matches, so every object agrees
+    # on the driver layout.
+    list(PREPEND ELRS_UPSTREAM_SOURCE_INCLUDE_DIRS
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/elrs_cpp/hal/upstream_lr1121_mlrs")
 endif()
 
 #=============================================================================

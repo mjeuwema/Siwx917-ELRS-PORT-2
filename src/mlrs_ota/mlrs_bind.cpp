@@ -120,6 +120,7 @@ bool mlrs_bind_apply(const char *phrase, uint8_t len) {
   (void)elrs_config_set_uid(uid);
   (void)elrs_config_set_mlrs_secret(secret);
   (void)elrs_config_set_bind_phrase(full);
+  mlrs_ota_reset_replay_window(); /* new key: clear the replay high-water mark */
   (void)elrs_config_save();
   mlrs_ota_on_bind_changed();
   printf("[mLRS] bind phrase '%s' uid=%02X%02X%02X%02X%02X%02X\n", full, uid[0],

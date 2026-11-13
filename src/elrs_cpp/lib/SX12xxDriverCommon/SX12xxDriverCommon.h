@@ -56,7 +56,7 @@ public:
     bool (*RXdoneCallback)(rx_status crcFail); //function pointer for callback
     void (*TXdoneCallback)(); //function pointer for callback
 
-    #define RXBuffSize 16
+    #define RXBuffSize 128 // must match the upstream TUs (mLRS 99-byte frames)
     WORD_ALIGNED_ATTR uint8_t RXdataBuffer[RXBuffSize];
     WORD_ALIGNED_ATTR uint8_t RXdataBufferSecond[RXBuffSize];
 

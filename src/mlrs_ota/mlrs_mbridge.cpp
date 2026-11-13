@@ -133,6 +133,10 @@ static_assert(sizeof(kParams) / sizeof(kParams[0]) == MLRS_P_COUNT,
               "mLRS param table size");
 
 static char g_bind[7] = "------";
+static uint8_t g_bind_apply_pending = 0;
+static uint32_t g_bind_apply_ms = 0;
+/* About 10 uplinks at 19 Hz; MBridge items go ahead of ELRS CRSF in the mux. */
+static constexpr uint32_t MLRS_BIND_APPLY_DELAY_MS = 500U;
 static int16_t g_val[MLRS_P_COUNT];
 static uint8_t g_out_cmd[MLRS_MB_OUT_Q];
 static uint8_t g_out_len[MLRS_MB_OUT_Q];
@@ -434,12 +438,15 @@ static void apply_param_set(const uint8_t *pl, uint8_t len) {
   if (idx == MLRS_P_BIND) {
     copy_pad(g_bind, reinterpret_cast<const char *>(pl + 1), 6);
     g_bind[6] = 0;
-    if (mlrs_bind_apply(g_bind, 6)) {
-      uint8_t air[7] = {MLRS_P_BIND};
-      memcpy(air + 1, g_bind, 6);
-      queue_air(MBRIDGE_CMD_PARAM_SET, air, 7);
-      mlrs_ota_push_elrs_bind_phrase(g_bind);
-    }
+    /* Send the new phrase on the current UID/keys/hops first. Applying it
+     * here switched the TX before the frame carrying it went out, so the RX
+     * (still on the old identity) never heard it and the link was lost.
+     * mlrs_mbridge_poll() switches once the item has had time to go out. */
+    uint8_t air[7] = {MLRS_P_BIND};
+    memcpy(air + 1, g_bind, 6);
+    queue_air(MBRIDGE_CMD_PARAM_SET, air, 7);
+    g_bind_apply_pending = 1;
+    g_bind_apply_ms = millis();
     return;
   }
   const uint8_t val = pl[1];
@@ -487,7 +494,7 @@ static void apply_param_set(const uint8_t *pl, uint8_t len) {
 uint8_t mlrs_mbridge_param_get(uint8_t idx) { return param_value(idx); }
 
 void mlrs_mbridge_param_set(uint8_t idx, uint8_t val) {
-  uint8_t pl[2] = {idx, val};
+  uint8_t pl[7] = {idx, val}; /* apply_param_set may queue all 7 bytes */
   apply_param_set(pl, 2);
 }
 
@@ -600,6 +607,13 @@ void mlrs_mbridge_init(void) {
 }
 
 void mlrs_mbridge_poll(void) {
+  if (g_bind_apply_pending &&
+      (uint32_t)(millis() - g_bind_apply_ms) >= MLRS_BIND_APPLY_DELAY_MS) {
+    g_bind_apply_pending = 0;
+    if (mlrs_bind_apply(g_bind, 6)) {
+      mlrs_ota_push_elrs_bind_phrase(g_bind);
+    }
+  }
   if (g_ep != nullptr && !g_registered) {
     crsfRouter.addEndpoint(g_ep);
     g_registered = true;

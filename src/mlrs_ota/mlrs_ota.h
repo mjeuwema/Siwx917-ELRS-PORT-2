@@ -67,6 +67,7 @@ void mlrs_ota_on_elrs_ready(void);
 void mlrs_ota_loop(void);
 bool mlrs_ota_handle_msp(const uint8_t *data, uint8_t len);
 void mlrs_ota_on_bind_changed(void);
+void mlrs_ota_reset_replay_window(void);
 void mlrs_ota_push_elrs_bind_phrase(const char *phrase);
 
 #ifdef __cplusplus

@@ -37,6 +37,7 @@ siw917Lr2021DioEdgeSequence(SX12XX_Radio_Number_t radioNumber) {
 
 LR1121Hal hal;
 LR1121Driver *LR1121Driver::instance = NULL;
+extern "C" volatile bool siw917_lr2021_config_active; // LR1121_hal.cpp
 extern RXtimerState_e RXtimerState;
 
 static volatile uint32_t sf5RxDoneStageCount = 0;
@@ -491,6 +492,7 @@ LR1121Driver::LR1121Driver() : SX12xxDriverCommon() {
   rxFifoStageActive = false;
   txInProgress = false;
   txArmDioSequence = 0;
+  txArmDioSequence2 = 0;
   lastTxStartSuccessful = false;
   autoRxAfterTxArmed = false;
   pwrCurrentLF = 0;
@@ -631,6 +633,12 @@ void LR1121Driver::Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t regfreq,
                           uint8_t _PayloadLength, bool setFSKModulation,
                           uint8_t fskSyncWord1, uint8_t fskSyncWord2,
                           SX12XX_Radio_Number_t radioNumber) {
+  // Rate changes reach Config() while connected (TX, mLRS). Let the HAL use
+  // its long BUSY fallback for CalibFE/standby transitions until we return.
+  struct ConfigBusyScope {
+    ConfigBusyScope() { siw917_lr2021_config_active = true; }
+    ~ConfigBusyScope() { siw917_lr2021_config_active = false; }
+  } configBusyScope;
   preparedTxValid = false;
 #if SIW917_ELRS_RF_RATE_DIAG
   DBGLN("Config: freq=%u, bw=%d, sf=%d, cr=%d, FSK=%d, Pre=%d, InvIQ=%d, "
@@ -1088,6 +1096,11 @@ void LR1121Driver::ConfigureHfFemSwitch(SX12XX_Radio_Number_t radioNumber) {
 }
 
 uint16_t LR1121Driver::GetErrors(SX12XX_Radio_Number_t radioNumber) {
+  if (radioNumber == SX12XX_Radio_All && GPIO_PIN_NSS_2 != UNDEF_PIN) {
+    // A read is answered by one chip; collect both so a radio-2 CalibFE
+    // failure is retried instead of being marked as calibrated.
+    return GetErrors(SX12XX_Radio_1) | GetErrors(SX12XX_Radio_2);
+  }
   uint8_t buffer[LR20XX_RESPONSE_STATUS_LEN + 2] = {};
   hal.WriteCommand(LR20XX_SYSTEM_GET_ERRORS, radioNumber);
   hal.ReadCommand(buffer, sizeof(buffer), radioNumber);
@@ -1504,7 +1517,9 @@ void LR1121Driver::SetOutputPower(int8_t power, bool isSubGHz) {
             ? LR2021_HF_FEM_MAX_CHIP_DBM
             : LR1121_POWER_MAX_HF_PA);
 #else
-    pwrNew = constrain(power, LR1121_POWER_MIN_HF_PA, LR1121_POWER_MAX_HF_PA);
+    // LR20xx HF PA maximum is +12 dBm (datasheet Table 7-23); LR1121's 13
+    // would program 26 half-dB.
+    pwrNew = constrain(power, LR1121_POWER_MIN_HF_PA, 12);
 #endif
 
     if ((pwrPendingHF == PWRPENDING_NONE && pwrCurrentHF != pwrNew) ||
@@ -1885,6 +1900,12 @@ void LR1121Driver::SetDioIrqParams() {
 uint32_t SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR
 LR1121Driver::GetIrqStatus(SX12XX_Radio_Number_t radioNumber) {
 #if SIW917_ELRS_FAST_CLEAR_IRQ
+  // The fast get+clear talks to whichever chip is selected: select the one
+  // asked for, and visit both for Radio_All on a dual-radio board.
+  if (radioNumber == SX12XX_Radio_All && GPIO_PIN_NSS_2 != UNDEF_PIN) {
+    return GetIrqStatus(SX12XX_Radio_1) | GetIrqStatus(SX12XX_Radio_2);
+  }
+  lr1121_select_radio(LR2021SpiRadioForMask(radioNumber));
   uint32_t irqStatus = 0;
   if (lr1121_clear_irq_status_fast(0xFFFFFFFFU, &irqStatus)) {
     return irqStatus;
@@ -1968,6 +1989,12 @@ LR1121Driver::ClearRxFifoIrqFlags(
 void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::ClearIrqStatusMask(
     uint32_t irqMask, SX12XX_Radio_Number_t radioNumber) {
 #if SIW917_ELRS_FAST_CLEAR_IRQ
+  if (radioNumber == SX12XX_Radio_All && GPIO_PIN_NSS_2 != UNDEF_PIN) {
+    ClearIrqStatusMask(irqMask, SX12XX_Radio_1);
+    ClearIrqStatusMask(irqMask, SX12XX_Radio_2);
+    return;
+  }
+  lr1121_select_radio(LR2021SpiRadioForMask(radioNumber));
   if (lr1121_clear_irq_status_fast(irqMask, nullptr)) {
     return;
   }
@@ -2013,6 +2040,16 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
     uint8_t *data, const bool sendGeminiBuffer, uint8_t *dataGemini,
     const SX12XX_Radio_Number_t radioNumber) {
   transmittingRadio = radioNumber;
+#if defined(TARGET_TX)
+  // Upstream commits pending power in TXnbISR(); this port moved that out of
+  // TX_DONE (see TXnbISR) and the RX commits before its own telemetry TX.
+  // Upstream tx_main has no such call, so without this, Lua/dynamic power
+  // changes never reached the PA until the next rate change.
+  if (HasPendingOutputPower()) {
+    SetTxIdleMode();
+    CommitOutputPower();
+  }
+#endif
   lastTxStartSuccessful = false;
 #if defined(SIW917_ELRS_LR2021_AUTO_RX_AFTER_TX) &&                            \
     SIW917_ELRS_LR2021_AUTO_RX_AFTER_TX
@@ -2131,6 +2168,7 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
       // restoring a stale true value when the command call resumes.
       txArmDioSequence =
           siw917Lr2021DioEdgeSequence(SX12XX_Radio_1);
+      txArmDioSequence2 = siw917Lr2021DioEdgeSequence(SX12XX_Radio_2);
       txInProgress = true;
     }
     const bool radio1TxOk =
@@ -2153,7 +2191,8 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
     const bool fifoOk = hal.WriteCommandFastRetry(
         LR20XX_CMD_WRITE_RADIO_TX_FIFO, outBuffer, PayloadLength, radioNumber);
     if (fifoOk) {
-      txArmDioSequence = siw917Lr2021DioEdgeSequence(radioNumber);
+      txArmDioSequence = siw917Lr2021DioEdgeSequence(SX12XX_Radio_1);
+      txArmDioSequence2 = siw917Lr2021DioEdgeSequence(SX12XX_Radio_2);
       txInProgress = true;
     }
     txCommandsOk =
@@ -2548,10 +2587,8 @@ LR1121Driver::GetLastPacketStats() {
   // by default, set the strongest receiving radio to be the current processing
   // radio (which got a successful packet)
   strongestReceivingRadio = processingPacketRadio;
-#if defined(SIW917_ELRS_LR2021_SKIP_PACKET_STATUS) &&                          \
-    SIW917_ELRS_LR2021_SKIP_PACKET_STATUS
-  return;
-#endif
+  // SIW917_ELRS_LR2021_SKIP_PACKET_STATUS is applied at the ELRS RX call site
+  // (elrs_main.cpp). Callers that ask for stats (upstream TX, mLRS) get them.
   const uint16_t packetStatusCommand =
       useFSK ? static_cast<uint16_t>(LR20XX_FSK_GET_PACKET_STATUS)
              : static_cast<uint16_t>(LR20XX_LORA_GET_PACKET_STATUS);
@@ -2628,7 +2665,10 @@ LR1121Driver::IsrCallback(SX12XX_Radio_Number_t radioNumber) {
      SIW917_ELRS_LR2021_LORA_TXDONE_FAST_PATH)
   const uint32_t dioEdgeSequence =
       siw917Lr2021DioEdgeSequence(radioNumber);
-  const bool freshTxEdge = dioEdgeSequence != instance->txArmDioSequence;
+  const bool freshTxEdge =
+      dioEdgeSequence != (radioNumber == SX12XX_Radio_2
+                              ? instance->txArmDioSequence2
+                              : instance->txArmDioSequence);
   const bool useFastTxDone =
       instance->txInProgress && freshTxEdge &&
       ((instance->useFSK && SIW917_ELRS_LR2021_GFSK_TXDONE_FAST_PATH) ||

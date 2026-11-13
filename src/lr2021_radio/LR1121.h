@@ -50,6 +50,19 @@ public:
               uint8_t PreambleLength, bool InvertIQ, uint8_t PayloadLength,
               bool setFSKModulation, uint8_t fskSyncWord1, uint8_t fskSyncWord2,
               SX12XX_Radio_Number_t radioNumber = SX12XX_Radio_All);
+  // Upstream tx_main (RadioBandMod era) passes the rate's modulation. Without
+  // this overload it converted silently to bool: LORA_2G4 (1) and LORA_DUAL (2)
+  // became "FSK", so every 2.4 GHz LoRa and crossband rate went out as GFSK.
+  // The LR1121 rate table has no FLRC rows; FLRC is not supported here.
+  void Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t freq,
+              uint8_t PreambleLength, bool InvertIQ, uint8_t PayloadLength,
+              RadioBandMod::Combined modulation, uint8_t fskSyncWord1,
+              uint8_t fskSyncWord2,
+              SX12XX_Radio_Number_t radioNumber = SX12XX_Radio_All) {
+    Config(bw, sf, cr, freq, PreambleLength, InvertIQ, PayloadLength,
+           RadioBandMod::isGFSK(modulation), fskSyncWord1, fskSyncWord2,
+           radioNumber);
+  }
   void SetFrequencyReg(uint32_t freq, SX12XX_Radio_Number_t radioNumber,
                        bool doRx = false, uint32_t rxTime = 0);
   void SetOutputPower(int8_t power, bool isSubGHz = true);
@@ -124,7 +137,8 @@ private:
   bool rxContinuousActive;
   bool rxFifoStageActive;
   volatile bool txInProgress;
-  volatile uint32_t txArmDioSequence;
+  volatile uint32_t txArmDioSequence;  // radio 1 DIO edge count at TX arm
+  volatile uint32_t txArmDioSequence2; // radio 2
   volatile bool lastTxStartSuccessful;
   volatile bool autoRxAfterTxArmed;
   bool modeSupportsFei;
