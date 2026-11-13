@@ -47,7 +47,8 @@ Earlier review items that no longer apply: the U100 part conflict, the RESET_N/P
 - **[V]** Placement rules from the datasheet for 453-00222: module aligned to the board edge; the antenna clearance area free of traces, components and copper on every layer; all ground pads straight to a solid ground plane with vias close to the pads; ground vias used extensively under the module for heat; signal routing elsewhere under the module is allowed.
 - **[V]** Board-size guidance from the datasheet: best antenna performance is with a 50 mm wide board and the antenna centred on the edge; wider or narrower costs up to 25% of range; below 35 mm or above 100 mm "external fine tuning" may be needed to keep EVM in spec. It also asks for 10 mm clear of metallic objects around the antenna. A3d's outline is 32 x 30 mm, so either the module edge grows to 35 mm or more, or tuning parts are expected (O6).
 - **[V]** The modular approval holds only if the datasheet layout recommendations are followed. ANT_TUNE_1 (pad 1) and ANT_TUNE_2 (pad 61) take optional tuning parts for very small boards; adding tuning can require a permissive change.
-- A KiCad footprint must be made or imported; the Ezurio package in Downloads is Altium plus DXF, and `Veda_SL917_453-00222.kicad_sym` there is a partial symbol.
+- **[V]** A KiCad footprint and symbol now exist in `hardware/gemini_rx_tx/` (`Gemini.pretty/Ezurio_Veda_SL917_453-00222.kicad_mod`, `GeminiModule.kicad_sym`), generated from Ezurio's DXF with the pad numbering checked against the DXF labels and the datasheet landing table.
+- **[V]** Do not reuse `453-00222R.kicad_mod` from the earlier N04 projects: it is mirrored. The datasheet coordinates are top view with Y up; that footprint used them unchanged in KiCad's Y-down frame.
 
 ### 3.2 Power and support pads
 
@@ -88,9 +89,9 @@ Earlier review items that no longer apply: the U100 part conflict, the RESET_N/P
 | FC serial TX | ULP_GPIO_7 | 7 | J3 pin 3 via 100R |
 | Handset UART1 RX | GPIO_6 | 24 | J3 pin 4 via 100R |
 | Handset UART1 TX | GPIO_7 | 38 | J3 pin 3 via 100R |
-| LED green | GPIO_10 | 55 | LED via resistor |
-| LED red **[P]** | GPIO_12 | 56 | LED via resistor |
-| LED blue **[P]** | GPIO_15 | 59 | LED via resistor |
+| LED green | GPIO_10 | 55 | RGB LED cathode via resistor; active low (common-anode LED) |
+| LED red **[P]** | GPIO_12 | 56 | RGB LED cathode via resistor; active low (common-anode LED) |
+| LED blue **[P]** | GPIO_15 | 59 | RGB LED cathode via resistor; active low (common-anode LED) |
 | Bind button | GPIO_11 | 58 | Button to ground, 1 M pull-up |
 | Console RX | ULP_GPIO_9 | 27 | Pad or debug connector |
 | Console TX | ULP_GPIO_11 | 5 | Pad or debug connector |
@@ -225,14 +226,29 @@ RF-switch programming **[V]** (`SetDioFunction` 0x0112 with function 0x2, then `
 | DIO7 (TXEN) | 1 | 0 | 0 | 0 | 0 |
 | DIO8 (RXEN) | 0 | 1 | 0 | 0 | 0 |
 
+### Review corrections to this section (applied in the schematic)
+
+- **[V]** Output filter per Skyworks 204359C Figure 3, option 1: (0.3 pF + 1.5 pF) at the ANT pin, 2.4 nH, (1.5 pF + 1.5 pF), 2.4 nH, 1.5 pF. All parts fitted. `C*F45` is the added 1.5 pF at the ANT pin; `C*F44` is an unfitted tuning position.
+- **[V]** Attenuator is 8 dB (115R / 52.3R / 115R), not 6 dB: +12 dBm from the LR2021 through 6 dB is +6 dBm, above the FEM's +5 dBm absolute maximum.
+- **[V]** N/C pins 1, 7, 12, 15 grounded (RFaxis rev 2.6 requires it; Skyworks 204359C allows it).
+- **[P]** Expect about +20 dBm at the antenna connector on 2.4 GHz after the filter and diplexer.
+- **[V]** LR2021: 100 nF on VTCXO (REG_TCXO needs 70 to 130 nF); 470R in series with DIO11; 47k pull-ups on both NSS lines.
+- **[V]** Open item O1 is closed: the match networks agree with Semtech's e788v01a node by node and value by value.
+
 ## 6. Power section changes
 
 | # | Where | A3d now | Change | Basis |
 |---|---|---|---|---|
 | P1 | F1 input PTC | 0ZCJ0075AF2E on an 0603 cap footprint | 1206 footprint; hold current about 1.1 A | **[P]** 0ZCJ is Bel's 1206 series; confirm in the Bel datasheet |
+| P1a | F1 removed | | **Owner's decision 2026-11-13:** no input fuse. J3 pin 1 goes straight to D2. Protect the lead externally when fed from a battery | |
 | P2 | R501 buck feedback | 31.3 k (not a standard value) | 31.6 k with R502 = 10 k, giving 3.33 V | **[P]** Vref 0.8 V per the U5 field note |
 | P3 | Load budget | | Both radios on both bands: 105 mA per LR2021 at +22 dBm (datasheet) plus about 90 mA per FEM, plus the module with WiFi active (take the figure from the Ezurio datasheet). Check inductor, output caps and fuse against the total | **[P]** |
 | P4 | FEM supplies | | Own bead and 1 uF + 220 pF per FEM | **[P]** |
+| P5 | Input range | U5 EN tied straight to the buck input | EN on a 100k / 56k divider (R503, R504) so the input can be 5 V or a 2S pack (8.4 V). EN is 0.36 x VIN | **[V]** TPS62933 datasheet SLUSEA4D: EN absolute maximum 6 V, and under 5.5 V at maximum input when a divider is used |
+| P6 | Output capacitance | 2 x 22 uF | Third 22 uF (COUT3) | **[V]** Same datasheet, Table 10-2: 30 uF effective typical, 10 uF minimum, at 1.2 MHz with 2.2 uH |
+| P7 | Regulator version | TPS62933DRLR (skips pulses at light load) | TPS62933FDRLR: same footprint, constant 1.2 MHz at any load | **[P]** Cleaner 3V3 while receiving; not measured on this board |
+| P8 | Input range | | About 4.5 V to 15 V at J3 (5 V, 2S, 3S). Low end: 3.8 V worst-case regulator start plus diode and fuse drops. High end: EN divider at 5.5 V | **[V]** TPS62933 datasheet SLUSEA4D, 8.5 and 9.3.6 |
+| P9 | USB VBUS bleed | | 1k from USB_VBUS to GND (R149) | **[P]** D3 leaks when hot; CP2105 VBUS/REGIN absolute maximum 5.8 V |
 
 ## 7. Sourcing changes
 
@@ -241,9 +257,9 @@ Company headquarters is not the test; where each part is manufactured is. Get co
 | Ref | A3d part | Issue | Change |
 |---|---|---|---|
 | Module | Veda SL917 | Country of manufacture not checked | Ask Ezurio (O2) |
-| Y601 | YXC OW7EL89CENUYO3YLC-32M | Chinese manufacturer | **[V]** Semtech's LR1121 BOM uses NDK NT2016SF 32 MHz END4263D, alternate Rakon RST2016N (T6393). Check supply range against the separate 3.3 V TCXO rail (O5), or fit the F5 crystals |
+| Y601 | YXC OW7EL89CENUYO3YLC-32M | Chinese manufacturer | **[V]** Semtech's LR1121 BOM uses NDK NT2016SF 32 MHz END4263D, alternate Rakon RST2016N (T6393). Those two are rated 1.8 to 3.0 V and this board feeds the TCXO from 3.3 V as OpenRX Gemini does, so the board now names an Epson TG2016SMN 32.0000M-MCGNNM (the 2.8 to 3.63 V version per Epson's data sheet; ECGNNM is the 1.8 V one; origin still to confirm). See O5, or fit the F5 crystals |
 | D1 | Worldsemi WS2812B-2020 | Chinese manufacturer | Discrete LED, section 3.5 |
-| D2 | SS14FL, no maker named | Unknown origin | Name a manufacturer |
+| D2, D3 | SS14FL, no maker named | Unknown origin | **Done 2026-11-13:** onsemi MBR140SFT1G (SS14FL is obsolete; onsemi names this replacement). Country of origin still to check |
 | FEM | RFX2401C | AT2401C is a common pin-compatible Chinese clone | Forbid substitution in the assembly notes |
 | LCSC fields | C501, CIN2, CSS, J3, U5 | Distributor is in China (parts are Murata, JST, TI) | Buy through a distributor that supplies origin paperwork |
 | PCB | | Fabrication and assembly location | Outside covered countries |
@@ -266,8 +282,9 @@ Company headquarters is not the test; where each part is manufactured is. Get co
 
 ### 9.1 Stackup and placement
 
-- **[P]** 4 layers: L1 radios and RF, L2 solid ground, L3 power and signals, L4 module and signals with ground pour. Move to 6 only if placement shows the two inner layers cannot carry it.
+- **[V] Six layers since 2026-11-13** (JLCPCB JLC06121H-3313, 1.2 mm): L1 radios and RF, L2 ground, L3 signals, L4 3V3, L5 ground, L6 module and signals. Four layers proved too few once every part was placed. The original plan was: 4 layers: L1 radios and RF, L2 solid ground, L3 power and signals, L4 module and signals with ground pour. Move to 6 only if placement shows the two inner layers cannot carry it.
 - Recalculate the 50 ohm width for the fabricator's L1-L2 dielectric. A3d's 0.18 mm assumed 0.0994 mm prepreg at er 4.1.
+- **[V]** Fabricator is JLCPCB (owner's choice, 2026-11-12), stackup JLC04101H-3313: 0.0994 mm prepreg, 0.7 mm core, 0.0152 mm inner copper. Its impedance calculator gives 5.94 mil (0.151 mm) for 50 ohm on L1 over L2; RF tracks are 0.15 mm. Vias are 0.45 mm pad, 0.2 mm hole.
 - **[P]** Outline 36 x 30 mm to start. The module goes on a 36 mm edge, antenna at the edge and as near the centre of that edge as placement allows (section 3.1).
 - **[V]** Ezurio asks for 10 mm between the module antenna and any metallic object other than the host ground plane. Put the two LR2021 antenna connectors on the opposite edge, and keep their coax, the FEMs and the buck inductor out of that 10 mm.
 - A3d's top side is already full with the two radio chains, and each now gains a FEM stage. If 36 x 30 mm does not hold the module (21.1 x 16 mm), two radio chains with FEMs and the buck, grow the 30 mm dimension, not the density (O6).
@@ -276,7 +293,7 @@ Company headquarters is not the test; where each part is manufactured is. Get co
 
 - FEM stage in a straight line: attenuator, FEM, 0.3 pF at the ANT pin, filter, diplexer.
 - No digital routing beside RF pads. A3d's four clearance errors are `RADIO_MISO` and `RADIO2_NSS` 0.11 to 0.14 mm from antenna and diplexer pads.
-- Via arrays under exposed pads: at least 9 under each LR2021 (A3d has 4 and 6), an array under each FEM, and extensive ground vias under the module.
+- Via arrays under exposed pads: at least 9 under each LR2021 (A3d has 4 and 6), an array under each FEM, and extensive ground vias under the module. **As built:** 9 under radio A and 7 under radio B, whose pad lies over the module's right-hand pad column; 4 under each FEM.
 
 ### 9.3 Clock
 
@@ -303,7 +320,7 @@ Widen everything A3d routes at 0.1 mm that carries supply or switching current: 
 | O5 | TCXO replacement: supply range and output level into two 220R + 10 pF branches | The NDK and Rakon parts are specified by Semtech for supply from the radio's VTCXO pin |
 | O6 | Final outline | Decided: widen to at least 35 mm on the module edge. Still open: the exact antenna clearance area (it is in a datasheet figure that was not extracted), and whether 36 x 30 mm holds everything. 36 mm is inside Ezurio's 35 to 100 mm range but below its 50 mm optimum, so expect somewhat reduced WiFi range |
 | O7 | Attenuator value and FEM output match | Set on the bench |
-| O8 | Which debugger will flash the board | Not confirmed whether the dev kits' on-board debuggers can drive an external target |
+| O8 | Which debugger will flash the board | Answered 2026-11-12: none. The owner has only the BRD2605A and BRD2708A kits, which are not documented as debuggers for an external board. Flashing is over USB through the CP2105 and the ROM bootloader (ISP); the SWD pads stay for later |
 | O9 | SPI series resistor values (F4) | Reasoned from the timing table, not measured |
 | O10 | Regulatory | The module's approval covers its own WiFi and Bluetooth only. The LR2021 transmitters, including +22 dBm at 2.4 GHz through the FEM, need their own assessment; not done here |
 

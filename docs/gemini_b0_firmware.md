@@ -1,0 +1,85 @@
+# Gemini RX/TX B0 firmware
+
+Board: `hardware/gemini_rx_tx/` in the main `wifi_gspi_merged` folder (Veda
+SL917 + 2x LR2021 + 2x RFX2401C). Spec: `docs/gemini_rx_tx_board_change_spec.md`.
+
+Both images are built on the **GitHub mLRS branches**, with the LR2021 driver
+and Gemini (dual-radio) support added. The mLRS air protocol is the August one
+on those branches, unchanged. Everything compiles and links; **nothing has run
+on the board** (no boards yet). All branches are local; nothing is pushed.
+
+| Role | Local branch | Folder | Base | Build (from `cmake_gcc`) | Image |
+|---|---|---|---|---|---|
+| RX | `gemini-b0/rx` | `C:\Users\mjeuw\SimplicityStudio\TEST\gemini_b0_rx` | `mlrs/rx-overlay-working-2026-08-13` (655fa50b) | `cmake --workflow --preset gemini_b0_rx` | `build_gemini_b0_rx/base/wifi_gspi_merged.rps` |
+| TX | `gemini-b0/tx` | `C:\Users\mjeuw\SimplicityStudio\TEST\gemini_b0_tx` | `mlrs/tx-overlay-working-2026-08-13` (08f1a383) | `cmake --workflow --preset tx-gemini-b0` | `build-tx-gemini-b0/base/wifi_gspi_merged.rps` |
+
+Untracked inputs each folder needs (directory junctions, local only):
+RX `ExpressLRS` -> `wifi_gspi_merged\ExpressLRS`; TX `upstream_expresslrs_master`
+and `third_party\mavlink_c_library_v2` -> the same folders in `wifi_gspi_tx_clean`
+(the TX build compiles that patched ExpressLRS checkout, cfa88c0 + its 4-file patch).
+
+## RX (`gemini-b0/rx`)
+
+1. Merge of the LR2021 line (`codex/lr2021-driver-v237` + the board spec commit,
+   which carries the Gemini crossband code) into the mLRS RX branch.
+2. mLRS hooks replayed onto `src/elrs_cpp_lr2021`, plus three fixes mLRS needs
+   on LR2021: 128-byte packet buffers (frames are 99 bytes); LR11xx GFSK 312 kHz
+   code mapped to LR20xx 333.3 kHz (unmapped it means 384.6 kHz); the LR1121
+   CalibImage helper skipped (LR2021's `Config()` runs CalibFE).
+3. Your shared-TCXO start-up (B37 work), unchanged.
+4. Board profile `src/siw917_board.h` and preset `gemini_b0_rx`.
+
+## TX (`gemini-b0/tx`)
+
+1. Link fix for the GitHub TX branch as it was: `mlrs_ota.cpp` calls
+   `TXOTAConnector::takeQueuedPayload`, which only the local copy defines; the
+   build now compiles the local copy (upstream behaviour plus the two queue methods).
+2. LR2021 radio layer in `src/lr2021_radio/`, selected by
+   `SIW917_ELRS_RADIO_LR2021=ON`. Upstream `tx_main.cpp` and the rest of the TX
+   stay as they were; only the radio stack under them changes:
+   - driver, HAL, PRAM and TCXO code from the RX branch's LR2021 tree;
+   - the dual-radio C transport from the RX line (the TX branch's transport
+     predates dual-radio support), swapped in place of `src/lr1121_driver.c`;
+   - TX behaviour kept in the HAL: TX_DONE is serviced in every link state, and
+     the deferred-ISR entry used by the TX wrapper;
+   - `SX12xxDriverCommon.h` is upstream's with `RXBuffSize` 128, and every object
+     that sees the driver uses these headers (checked from the build's dependency
+     records). This also fixes a latent overflow: on the GitHub TX branch the
+     upstream LR1121 driver has 32-byte TX/RX buffers and a 16-byte RX buffer,
+     while mLRS frames are 99 bytes.
+   - `lr2021_port_config.h`: the LR2021 tuning switches the RX tree defines.
+3. Board in `siw917_upstream_target.h` (dev-kit values kept under `#else`): radio 2
+   on GPIO_50/51/47/49 (so upstream runs Gemini), IRQ GPIO_46, button GPIO_11,
+   RGB LED R12/G10/B15 active low, `TX_OE_N` unused, 2.4 GHz power table
+   10/14/17/20 dBm (was capped at 13 for the bare LR1121).
+4. Timing header: the dual-radio and init-verbosity blocks from the RX header
+   added; the TX's own values unchanged. mLRS skips CalibImage on LR2021.
+
+## Board profile (both roles)
+
+| Item | Setting |
+|---|---|
+| Radios | Dual LR2021 on one GSPI bus, IRQ DIO11 on both |
+| Clock | Shared external TCXO (`ELRS_LR2021_EXTERNAL_TCXO=ON`, 10 ms). For a crystal-option board configure with it OFF |
+| FEM | Each LR2021 drives its RFX2401C in RF-switch mode: DIO7 TXEN high only in `tx_hf`, DIO8 RXEN only in `rx_hf` |
+| 2.4 GHz power | Requests are antenna dBm; chip = request - 15 dB, request capped at 20 dBm, chip at +6 dBm. Estimates: measure and set `LR2021_HF_FEM_*` in `siw917_board.h` |
+| Sub-GHz power | LR2021 LF PA, up to +22 dBm |
+| LED | Green = link, blue = bind/WiFi, red = error (RX); TX uses upstream's LED patterns on the same pins |
+| J3 UARTs | RX uses only USART0 on ULP_GPIO_6/7; TX uses only UART1 on GPIO_6/7. Neither initialises the other's pins |
+
+## First-board checks, in order
+
+1. Boot log on each board: PRAM magic for both radios, `external TCXO OK` for both, `HF FEM switch: TXEN=DIO7 RXEN=DIO8`.
+2. Clock level at both XTA pins (one TCXO into two radios is outside Semtech's documents).
+3. Sub-GHz ELRS TX -> RX, then 2.4 GHz (a 2.4 GHz range shortfall of tens of dB points at RXEN/DIO8).
+4. 2.4 GHz output at the U.FL per power step; adjust the FEM numbers.
+5. Gemini crossband, then mLRS on 915 MHz LoRa (the proven mLRS mode).
+
+## Known gaps
+
+- ELRS on the TX runs upstream `master` (cfa88c0) against the RX's older ELRS copy, the same pairing as the GitHub branches; only the radio chip changes.
+- mLRS was proven single-radio; on this board both radios receive (diversity) and both transmit telemetry at once (as this port's ELRS RX already does).
+- LR2021 driver fast paths were tuned on the receiver. The TX-side turnaround on LR2021 is unmeasured.
+- 2.4 GHz FSK for mLRS goes through ELRS's FEC rule (14-byte payload); use mLRS LoRa modes on 2.4 GHz.
+- SDK target is still `SIWG917Y111MGABA` / `brd2708a`; the Veda carries the same SiWG917M SoC with 8 MB flash, not confirmed by Ezurio.
+- Flashing over USB (CP2105 -> ISP UART) is untried.
