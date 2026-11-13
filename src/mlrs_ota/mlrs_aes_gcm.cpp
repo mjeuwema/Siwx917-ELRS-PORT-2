@@ -24,8 +24,17 @@ extern "C" {
 }
 #endif
 
-static bool g_hw_ready = false;
+static bool g_hw_ready = false;      /* hardware seal checked against software */
+static bool g_hw_open_ready = false; /* hardware open checked against software */
 static bool g_wrap_ready = false;
+
+/* Hardware GCM: message + tag must fit MLRS_HW_GCM_MAX. The SDK copies the
+ * whole NWP response into the output buffer (sl_si91x_gcm.c:
+ * memcpy(output, packet->data, packet->length)), and WiSeConnect 4.1.2 fixes
+ * a decrypt that wrote 16 bytes past the expected output. The slack keeps an
+ * over-long response inside our buffer on any SDK version. */
+#define MLRS_HW_GCM_MAX 96
+#define MLRS_HW_GCM_SLACK 16
 static bool g_trng_ready = false;
 static bool g_hmac_ready = false;
 
@@ -509,6 +518,51 @@ static void ctx_init_with_key(mlrs_gcm_ctx_t *ctx, const uint8_t key[32],
 #endif
 }
 
+#if defined(MLRS_HAVE_SI91X_GCM)
+/* Check the hardware against the software GCM (already proven on the NIST
+ * vector) the way frames use it: the key form used on air (wrapped when the
+ * wrap works), AAD, and the largest message. Seal and open are enabled
+ * separately, each only when its output matches, so an SDK or NWP change to
+ * the output layout (e.g. decrypt no longer appending the tag) falls back to
+ * software instead of failing every frame. */
+static void hw_gcm_crosscheck(const uint8_t key[32], const uint8_t salt[4]) {
+  enum { kAad = 5, kMsg = MLRS_HW_GCM_MAX - 16 };
+  mlrs_gcm_ctx_t c;
+  uint8_t iv[12];
+  uint8_t aad[kAad];
+  uint8_t msg[kMsg];
+  uint8_t sw[kMsg];
+  uint8_t sw_tag[16];
+  uint8_t out[MLRS_HW_GCM_MAX + MLRS_HW_GCM_SLACK];
+  ctx_init_with_key(&c, key, salt);
+  for (size_t i = 0; i < sizeof(iv); ++i) {
+    iv[i] = (uint8_t)(0xA0 + i);
+  }
+  for (size_t i = 0; i < sizeof(aad); ++i) {
+    aad[i] = (uint8_t)(0x30 + i);
+  }
+  for (size_t i = 0; i < sizeof(msg); ++i) {
+    msg[i] = (uint8_t)(i * 7 + 3);
+  }
+  memcpy(sw, msg, sizeof(sw));
+  gcm_crypt(&c, iv, aad, sizeof(aad), sw, sizeof(sw), sw_tag, true);
+
+  memset(out, 0, sizeof(out));
+  g_hw_ready = siw917_gcm(&c, SL_SI91X_GCM_ENCRYPT, iv, aad, sizeof(aad), msg,
+                          sizeof(msg), out) &&
+               memcmp(out, sw, sizeof(sw)) == 0 &&
+               memcmp(out + sizeof(sw), sw_tag, sizeof(sw_tag)) == 0;
+
+  memset(out, 0, sizeof(out));
+  g_hw_open_ready = siw917_gcm(&c, SL_SI91X_GCM_DECRYPT, iv, aad, sizeof(aad),
+                               sw, sizeof(sw), out) &&
+                    memcmp(out, msg, sizeof(msg)) == 0 &&
+                    memcmp(out + sizeof(msg), sw_tag, sizeof(sw_tag)) == 0;
+  memset(&c, 0, sizeof(c));
+  memset(out, 0, sizeof(out));
+}
+#endif
+
 void mlrs_gcm_make_iv(const mlrs_gcm_ctx_t *ctx, uint8_t dir, uint32_t counter,
                       uint8_t iv[MLRS_GCM_IV_LEN]) {
   memcpy(iv, ctx->salt, MLRS_GCM_SALT_LEN);
@@ -537,8 +591,8 @@ void mlrs_gcm_seal(const mlrs_gcm_ctx_t *ctx, const uint8_t iv[MLRS_GCM_IV_LEN],
     tag_len = 16;
   }
 #if defined(MLRS_HAVE_SI91X_GCM)
-  uint8_t hw_out[96];
-  if (g_hw_ready && data_len + 16 <= sizeof(hw_out) &&
+  uint8_t hw_out[MLRS_HW_GCM_MAX + MLRS_HW_GCM_SLACK];
+  if (g_hw_ready && data_len + 16 <= MLRS_HW_GCM_MAX &&
       siw917_gcm(ctx, SL_SI91X_GCM_ENCRYPT, iv, aad, aad_len, data, data_len,
                  hw_out)) {
     memcpy(data, hw_out, data_len);
@@ -558,8 +612,10 @@ bool mlrs_gcm_open(const mlrs_gcm_ctx_t *ctx, const uint8_t iv[MLRS_GCM_IV_LEN],
     tag_len = 16;
   }
 #if defined(MLRS_HAVE_SI91X_GCM)
-  uint8_t hw_out[96];
-  if (g_hw_ready && data_len + 16 <= sizeof(hw_out) &&
+  /* Only when the self-test saw the hardware return plaintext followed by
+   * the computed tag; otherwise the software path below checks the tag. */
+  uint8_t hw_out[MLRS_HW_GCM_MAX + MLRS_HW_GCM_SLACK];
+  if (g_hw_open_ready && data_len + 16 <= MLRS_HW_GCM_MAX &&
       siw917_gcm(ctx, SL_SI91X_GCM_DECRYPT, iv, aad, aad_len, data, data_len,
                  hw_out)) {
     uint8_t hw_diff = 0;
@@ -567,10 +623,12 @@ bool mlrs_gcm_open(const mlrs_gcm_ctx_t *ctx, const uint8_t iv[MLRS_GCM_IV_LEN],
       hw_diff |= (uint8_t)(hw_out[data_len + i] ^ tag[i]);
     }
     if (hw_diff != 0) {
+      memset(hw_out, 0, sizeof(hw_out));
       memset(data, 0, data_len);
       return false;
     }
     memcpy(data, hw_out, data_len);
+    memset(hw_out, 0, sizeof(hw_out));
     return true;
   }
 #endif
@@ -713,6 +771,7 @@ bool mlrs_gcm_selftest(void) {
   mlrs_gcm_ctx_t ctx;
   uint8_t salt[4] = {};
   g_hw_ready = false;
+  g_hw_open_ready = false;
   ctx_init_with_key(&ctx, key, salt);
   uint8_t tag[16];
   mlrs_gcm_seal(&ctx, iv, nullptr, 0, pt, sizeof(pt), tag, sizeof(tag));
@@ -728,7 +787,7 @@ bool mlrs_gcm_selftest(void) {
 #if defined(MLRS_HAVE_SI91X_GCM)
   {
     uint8_t hw_pt[16] = {};
-    uint8_t hw_out[32];
+    uint8_t hw_out[32 + MLRS_HW_GCM_SLACK];
     mlrs_gcm_ctx_t hw_ctx;
     ctx_init_with_key(&hw_ctx, key, salt);
     hw_ctx.key_wrapped = 0;
@@ -736,7 +795,7 @@ bool mlrs_gcm_selftest(void) {
                    sizeof(hw_pt), hw_out) &&
         memcmp(hw_out, ct_exp, sizeof(ct_exp)) == 0 &&
         memcmp(hw_out + 16, tag_exp, sizeof(tag_exp)) == 0) {
-      g_hw_ready = true;
+      hw_gcm_crosscheck(key, salt);
     }
   }
 #endif
@@ -745,6 +804,10 @@ bool mlrs_gcm_selftest(void) {
 
 const char *mlrs_gcm_backend_name(void) {
 #if defined(MLRS_HAVE_SI91X_GCM)
+  if (g_hw_ready != g_hw_open_ready) {
+    return g_hw_ready ? "siw917-hw-aes256 seal, software open"
+                      : "software seal, siw917-hw-aes256 open";
+  }
   if (g_hw_ready && g_wrap_ready) {
     return "siw917-hw-aes256-wrap";
   }
