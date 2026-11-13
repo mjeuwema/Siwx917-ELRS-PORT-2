@@ -55,6 +55,7 @@ extern "C" {
 #define NVM3_KEY_MLRS_SECRET     0x00005   /* 32-byte mLRS TRNG bind secret */
 #define NVM3_KEY_ELRS_BIND_PHRASE 0x00006  /* Full ELRS bind phrase string */
 #define NVM3_KEY_MLRS_KEY_SOURCE 0x00007   /* Origin of the mLRS key (1 byte) */
+#define NVM3_KEY_MLRS_SECRET_PUF 0x00008   /* mLRS key as PUF key code (mlrs_key_store.c) */
 #define MLRS_CONFIG_SECRET_LEN   32
 #define ELRS_BIND_PHRASE_MAX     63
 

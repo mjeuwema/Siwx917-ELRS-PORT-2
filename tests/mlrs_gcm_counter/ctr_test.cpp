@@ -26,6 +26,7 @@ static int elrs_config_save() {
 static uint32_t g_millis = 100;
 static uint32_t millis() { return g_millis; }
 
+static uint8_t g_key_unreadable = 0; /* set in derive_crypto_from_uid() */
 #include "ctr_extract.h"
 
 static int failures = 0;

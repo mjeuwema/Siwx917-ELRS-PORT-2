@@ -1,4 +1,5 @@
 #include "mlrs_ota.h"
+#include "mlrs_key_store.h"
 #include "mlrs_aes_gcm.h"
 #include "mlrs_bind.h"
 #include "mlrs_mbridge_params.h"
@@ -401,6 +402,10 @@ static uint32_t g_ctr_tx_blocked = 0;
 static uint8_t g_gcm_ready = 0;
 static uint8_t g_secret[MLRS_GCM_SECRET_LEN] = {};
 static uint8_t g_secret_ok = 0;
+/* A key code is stored but this chip cannot open it (another chip's flash,
+ * PUF not started). Never fall back to the UID-only key then: frames sealed
+ * with it could be read by anyone who knows the UID. */
+static uint8_t g_key_unreadable = 0;
 static uint8_t g_last_ul_plen = 0;
 static uint8_t g_last_dl_plen = 0;
 #if MLRS_OTA_IS_TX
@@ -687,7 +692,8 @@ static void load_gcm_counters() {
 
 /* True while every counter handed out is inside the durable reservation. */
 static bool mlrs_send_counter_reserved() {
-  return g_ctr_exhausted == 0 && g_send_counter <= g_send_limit;
+  return g_key_unreadable == 0 && g_ctr_exhausted == 0 &&
+         g_send_counter <= g_send_limit;
 }
 
 /* Low 32 bits on the wire; estimate bits 32..47 from the highest accepted
@@ -871,6 +877,11 @@ extern "C" int mlrs_ota_remove_key(void) {
 static void derive_crypto_from_uid() {
   g_gcm_ready = mlrs_gcm_selftest() ? 1 : 0;
   load_or_make_secret();
+  g_key_unreadable =
+      (!g_secret_ok &&
+       mlrs_key_store_protection() == MLRS_KEY_STORE_LOCKED_UNREADABLE)
+          ? 1
+          : 0;
   uint8_t zeros[MLRS_GCM_SECRET_LEN] = {};
   mlrs_gcm_derive(UID, g_secret_ok ? g_secret : zeros, &g_gcm_up, &g_gcm_dn);
 }
@@ -3155,6 +3166,11 @@ static void start_mlrs() {
   derive_crypto_from_uid();
   if (!g_gcm_ready) {
     printf("[mLRS] AES-GCM selftest failed, not starting\n");
+    return;
+  }
+  if (g_key_unreadable) {
+    printf("[mLRS] stored key is locked to another chip or the PUF did not "
+           "start; not starting (install the key again at /mlrs-key)\n");
     return;
   }
   load_gcm_counters();
