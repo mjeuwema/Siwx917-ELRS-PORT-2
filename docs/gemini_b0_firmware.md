@@ -253,3 +253,28 @@ existing `elrs_config_*_mlrs_secret()` calls, so nothing else changed.
 Host test: `tests/mlrs_key_store/run.cmd` (model PUF and NVM3). The real PUF
 calls (start, set/get key, behaviour of a key code on another chip) are
 checked only on hardware.
+
+## Hardware GCM decrypt hardening (2026-11-13)
+
+`sl_si91x_gcm()` copies the whole NWP response into the caller's buffer
+(`memcpy(output, packet->data, packet->length)`). On WiSeConnect 3.5.2 a
+decrypt returns plaintext followed by the computed tag, and `mlrs_gcm_open()`
+compared the frame's tag against those trailing 16 bytes. WiSeConnect 4.1.2
+lists a fix for "AES-GCM decrypt output overrun by 16 bytes", so that layout
+can change with the SDK or NWP firmware. Before, a decrypt without the tag
+would have failed every frame (no software fallback), and a 16-byte longer
+response would have run past the 96-byte stack buffer.
+
+- The hardware buffers have 16 bytes of slack (`MLRS_HW_GCM_SLACK`); the
+  message limit is unchanged (`MLRS_HW_GCM_MAX` 96 = message + tag).
+- At start the self-test checks the hardware against the software GCM with
+  the key form used on air (wrapped when the wrap works), AAD and an 80-byte
+  message, for seal and open separately. Each direction uses the hardware
+  only if it matched, otherwise software. The boot line shows it, e.g.
+  `AES-GCM backend=siw917-hw-aes256 seal, software open`.
+- Decrypted plaintext is wiped from the hardware buffer after use.
+
+Host test: `tests/mlrs_gcm_hw/run.cmd` builds the real file against a fake
+driver that behaves like 3.5.2, decrypt without tag, decrypt 16 bytes long,
+decrypt error, no hardware, and wrong ciphertext; MSVC `/RTCs` reports stack
+overruns. The previous code fails it (frames rejected; overrun detected).
