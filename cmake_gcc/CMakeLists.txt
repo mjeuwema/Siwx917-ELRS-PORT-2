@@ -55,6 +55,11 @@ endif()
 set(SIW917_BOARD "devkit" CACHE STRING
     "Target board: devkit (SiW917 kit + radio modules) or gemini_b0 (Gemini RX/TX B0)")
 set_property(CACHE SIW917_BOARD PROPERTY STRINGS devkit gemini_b0)
+if(ELRS_CPP_DIR MATCHES "elrs_cpp_lr2021/?$")
+    # The shared C transport (src/lr1121_driver.c) must use LR20xx opcodes,
+    # e.g. SetRx 0x020C instead of LR1121's 0x0209.
+    target_compile_definitions(slc PUBLIC SIW917_ELRS_RADIO_LR2021=1)
+endif()
 if(SIW917_BOARD STREQUAL "gemini_b0")
     # PUBLIC on slc reaches both the SDK/C objects and the C++ executable, so
     # the C radio helper and the C++ driver agree on the radio topology.

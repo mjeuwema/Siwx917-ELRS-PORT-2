@@ -83,3 +83,51 @@ and `third_party\mavlink_c_library_v2` -> the same folders in `wifi_gspi_tx_clea
 - 2.4 GHz FSK for mLRS goes through ELRS's FEC rule (14-byte payload); use mLRS LoRa modes on 2.4 GHz.
 - SDK target is still `SIWG917Y111MGABA` / `brd2708a`; the Veda carries the same SiWG917M SoC with 8 MB flash, not confirmed by Ezurio.
 - Flashing over USB (CP2105 -> ISP UART) is untried.
+
+## Review fixes (2026-11-12)
+
+Found by a three-part code review (mLRS overlay, LR2021 dual-radio driver, TX
+integration) and each checked against the code before changing it. All five
+builds pass: `gemini_b0_rx`, `project_lr2021`, `project`, `tx-gemini-b0`,
+`tx-clean-port`. None of it has been run on hardware.
+
+Fixed, both roles unless noted:
+
+| Area | Problem | Fix |
+|---|---|---|
+| TX (LR2021) | Upstream passes a `RadioBandMod` modulation to `Config()`; the driver took a bool, so LORA_2G4/LORA_DUAL became GFSK: every 2.4 GHz LoRa and crossband rate was wrong | `Config()` overload that maps the modulation |
+| TX (LR2021) | Power changes (Lua, dynamic power, button) never reached the PA after the first Config | Commit pending power before each TX |
+| TX (LR2021) | RSSI/SNR never read (packet status skipped in the driver), so telemetry RSSI/SNR were 0 | Skip only at the ELRS RX call site |
+| mLRS on LR2021 | RX FIFO reads over 32 bytes returned zeros: no 99-byte mLRS frame could be received | Long reads go straight into the caller's buffer |
+| mLRS | ARQ retry re-sealed ciphertext; the TX accepted it and delivered garbage | Keep and re-seal the plaintext |
+| mLRS | A retry discarded the already-prepared next downlink (up to 70 bytes) | Keep it and re-seal it |
+| mLRS | Two radios each delivered the same frame; the second copy broke ARQ or overwrote a good frame with a bad one | Accept the first good copy, ignore the other radio's copy |
+| mLRS | RSSI/SNR frozen at the last ELRS value (linkstats, RADIO_STATUS, dynamic power) | Read packet stats on each accepted frame, from the radio that received it |
+| mLRS | Sent on both radios at once on one channel | Send from the radio that last received |
+| mLRS | 7-bit `payload_len` from the air not clamped to the frame | Clamped to 70/52 |
+| mLRS | Rebind or new partner kept the old replay high-water mark: a new partner was locked out | Cleared when the key changes, in the same config save |
+| mLRS (TX) | Bind phrase set over MBridge switched the TX before the phrase was sent | Send on the old identity, switch 500 ms later |
+| mLRS (TX) | MAV component: COMMAND_INT targets read from frame/current; MAVLink 2 zero-truncated messages dropped; 2-byte array read as 7 | Targets at 30/31; payload zero-padded; array sized 7 |
+| mLRS (RX) | Several CRSF items in one uplink: only the last was handled | Handle the pending one before reusing the buffer |
+| Dual radio | Fast IRQ get/clear ignored the radio argument (wrong chip cleared, radio 2 IRQs stale) | Select the radio; visit both for Radio_All |
+| Dual radio | Stage ISR changed the selected radio under a preempted TOCK command | ISR restores the previous selection |
+| Dual radio | TX_DONE "fresh edge" check compared radio 2 against radio 1's counter | One counter per radio |
+| Dual radio | `GetErrors(Radio_All)` read radio 1 only, so a radio-2 CalibFE failure was not retried | Read both |
+| ELRS RX | Diversity telemetry sent from both radios on one channel (upstream sends from one) | One radio in non-Gemini mode |
+| LR2021 | SetRx BUSY budget keyed on LR1121's opcode (0x0209 is StopTimeoutOnPreamble on LR20xx) | 0x020C on LR2021 builds |
+| LR2021 | Rate change while linked (TX, mLRS) got the 500 us BUSY limit during CalibFE | Long wait while `Config()` runs |
+| LR2021 | SetFs/SetTxParams from the timer ISR used the interrupt-driven SDK transfer | Polled path |
+| LR2021 (no FEM) | HF power could be programmed to 13 dBm (LR20xx max 12) | Capped at 12 |
+| Dev-kit TX (LR1121) | mLRS 99-byte frames overflowed upstream's 32-byte TX/RX and 16-byte RX buffers on every packet | Header overrides + generated-source patch to 128 bytes |
+
+Not fixed (need a design decision or hardware to test):
+
+- GCM counters: no re-reservation during a session longer than 2^20 frames (5.8 h at 50 Hz). A power-off after that restarts below used counters under the same key (IV reuse). Each start also burns 2^20, so after ~4000 starts the counter saturates.
+- Flash writes (`elrs_config_save`, osDelay 50) from inside mLRS uplink processing; the next uplink can overwrite the frame being parsed.
+- TX: a failed TX start or lost TX_DONE has no recovery (upstream relies on TX_DONE to hop); the RX has a watchdog, the TX does not.
+- RX first SYNC heard by both radios can be processed twice in task context, rewinding the nonce one slot.
+- mLRS TX dynamic power and printf run in radio IRQ context.
+- `notify_rx_protocol` sends the 32-byte mLRS secret in clear over the ELRS link; with bind-phrase binding the key strength is that of the phrase.
+- WiFi `/lr1121.json` and the LR1121 firmware upload path run LR1121 commands on an LR2021 (WiFi mode only).
+- MAVLinkX encoding of message IDs >= 65536 does not round-trip (no common message uses them).
+- RX keeps skipping packet status in its hot path (its existing timing choice), so the RX reports no uplink RSSI/SNR.

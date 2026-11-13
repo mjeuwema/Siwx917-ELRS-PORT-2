@@ -4708,6 +4708,11 @@ void mlrs_elrs_rx_accept_uplink(const uint8_t *payload, uint8_t len) {
   if (len > ELRS_DATA_UL_BUFFER) {
     len = ELRS_DATA_UL_BUFFER;
   }
+  /* One uplink can carry several CRSF items; handle the previous one before
+   * reusing the single buffer, or only the last item survived. */
+  if (dataUlReady) {
+    DataUlReceiveComplete();
+  }
   memcpy(DataUlBuffer, payload, len);
   dataUlReady = true;
 }

@@ -7,6 +7,7 @@
 #include "Arduino.h"
 #include "hardware.h"
 #include "FHSS.h"
+#include "siw917_elrs_timing.h"
 #include "LR1121.h"
 #include "LR1121_Regs.h"
 #include "common.h"
@@ -325,6 +326,48 @@ static volatile uint32_t g_tlm_busy_ms = 0;
 #endif
 static tTxFrame g_tx_frame = {};
 static tRxFrame g_rx_frame = {};
+
+/* RSSI of the radio that delivered the last frame (radio 2 reports into
+ * LastPacketRSSI2). Valid after Radio.GetLastPacketStats() in the RX path. */
+static int8_t mlrs_last_rssi() {
+  return Radio.GetProcessingPacketRadio() == SX12XX_Radio_2
+             ? Radio.LastPacketRSSI2
+             : Radio.LastPacketRSSI;
+}
+
+/* Transmit from one radio. Both radios tuned to one channel would send the
+ * same frame twice from two antennas (nulls, double current, TX_DONE per
+ * radio). Use the radio that last received, as upstream ELRS diversity does. */
+static SX12XX_Radio_Number_t mlrs_tx_radio() {
+#if SIW917_ELRS_UPSTREAM_DUAL_RADIO
+  return Radio.GetProcessingPacketRadio() == SX12XX_Radio_2 ? SX12XX_Radio_2
+                                                             : SX12XX_Radio_1;
+#else
+  return SX12XX_Radio_All;
+#endif
+}
+
+/* Two radios hear the same frame and each raise RX_DONE microseconds apart.
+ * Accept the first good copy, ignore later copies of it, and do not let a
+ * corrupt second copy overwrite it or count as a miss. */
+static uint32_t g_dup_last_counter = 0;
+static uint32_t g_dup_last_us = 0;
+static uint8_t g_dup_have = 0;
+static constexpr uint32_t MLRS_DUP_WINDOW_US = 3000U;
+
+static bool mlrs_recent_good_copy() {
+  return g_dup_have != 0 && (uint32_t)(micros() - g_dup_last_us) < MLRS_DUP_WINDOW_US;
+}
+
+static bool mlrs_is_duplicate(uint32_t counter) {
+  return mlrs_recent_good_copy() && counter == g_dup_last_counter;
+}
+
+static void mlrs_note_good_copy(uint32_t counter) {
+  g_dup_last_counter = counter;
+  g_dup_last_us = micros();
+  g_dup_have = 1;
+}
 static mlrs_gcm_ctx_t g_gcm_up = {};
 static mlrs_gcm_ctx_t g_gcm_dn = {};
 static uint32_t g_send_counter = 1;
@@ -598,6 +641,19 @@ static bool replay_ok(uint32_t counter, bool allow_last) {
   return true;
 }
 
+/* New UID/secret means a new key: the peer's counters start over. Keeping the
+ * old high-water mark rejected every frame from a new partner (fail 6) until
+ * it had caught up. Frames recorded under the old key cannot authenticate
+ * under the new one, so clearing it does not weaken replay protection.
+ * Called before the caller's elrs_config_save(). */
+extern "C" void mlrs_ota_reset_replay_window(void) {
+  g_recv_highest = 0;
+  elrs_config_t *cfg = elrs_config_get();
+  if (cfg != nullptr) {
+    put_u32_le(&cfg->reserved[ELRS_RESERVED_MLRS_GCM_RECV_OFFSET], 0);
+  }
+}
+
 static uint32_t next_send_counter() {
   const uint32_t c = g_send_counter++;
   if (g_send_counter == 0) {
@@ -698,7 +754,7 @@ static uint8_t snr_to_noise(int8_t snr, bool have) {
 }
 
 static void radio_status_note_local(void) {
-  g_rs_local_rssi = Radio.LastPacketRSSI;
+  g_rs_local_rssi = mlrs_last_rssi();
   g_rs_local_snr = (int8_t)SNR_DESCALE(Radio.LastPacketSNRRaw);
   g_rs_have_local = true;
 }
@@ -1584,7 +1640,7 @@ static void pack_tx_frame(tTxFrame *frame, const uint16_t rc[16],
                                  : FRAME_TYPE_TX;
   frame->status.antenna = 0;
   frame->status.transmit_antenna = 0;
-  frame->status.rssi_u7 = rssi_u7_from_i8(Radio.LastPacketRSSI);
+  frame->status.rssi_u7 = rssi_u7_from_i8(mlrs_last_rssi());
   frame->status.fhss_index_band = advertised_band() & 0x1;
   frame->status.fhss_index = fhss_index & 0x3F;
   frame->status.LQ_serial = lq;
@@ -1679,6 +1735,11 @@ static void unpack_tx_rc(const tTxFrame *frame, uint16_t rc[16]) {
   rc[15] = (frame->rc2.ch15 > 1) ? 2047 : ((frame->rc2.ch15 < 1) ? 0 : 1024);
 }
 
+/* Sealing encrypts frame->payload in place. A retry must re-seal the
+ * plaintext: re-sealing ciphertext made the TX accept and deliver E(P). */
+static uint8_t g_rx_frame_plain[FRAME_RX_PAYLOAD_LEN];
+static uint8_t g_rx_sent_plain[FRAME_RX_PAYLOAD_LEN];
+
 static void pack_rx_frame(tRxFrame *frame, uint8_t seq, uint8_t lq, bool ack,
                           const uint8_t *payload, uint8_t payload_len) {
   memset(frame, 0, sizeof(*frame));
@@ -1692,7 +1753,7 @@ static void pack_rx_frame(tRxFrame *frame, uint8_t seq, uint8_t lq, bool ack,
   frame->status.frame_type = FRAME_TYPE_RX;
   frame->status.antenna = 0;
   frame->status.transmit_antenna = 0;
-  frame->status.rssi_u7 = rssi_u7_from_i8(Radio.LastPacketRSSI);
+  frame->status.rssi_u7 = rssi_u7_from_i8(mlrs_last_rssi());
   frame->status.LQ_rc = lq;
   frame->status.LQ_serial = lq;
   frame->status.payload_len = payload_len;
@@ -1700,6 +1761,9 @@ static void pack_rx_frame(tRxFrame *frame, uint8_t seq, uint8_t lq, bool ack,
     memcpy(frame->payload, payload, payload_len);
   }
   g_last_dl_plen = payload_len;
+  if (frame == &g_rx_frame) {
+    memcpy(g_rx_frame_plain, frame->payload, FRAME_RX_PAYLOAD_LEN);
+  }
   uint8_t iv[MLRS_GCM_IV_LEN];
   mlrs_gcm_make_iv(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, frame->pkt_counter, iv);
   mlrs_gcm_seal(&g_gcm_dn, iv, (uint8_t *)frame, FRAME_RX_AAD_LEN, frame->payload,
@@ -1711,8 +1775,11 @@ static void pack_rx_frame(tRxFrame *frame, uint8_t seq, uint8_t lq, bool ack,
 }
 
 static void refresh_rx_frame(tRxFrame *frame, uint8_t lq) {
+  memcpy(frame->payload,
+         (frame == &g_rx_sent) ? g_rx_sent_plain : g_rx_frame_plain,
+         FRAME_RX_PAYLOAD_LEN);
   frame->pkt_counter = next_send_counter();
-  frame->status.rssi_u7 = rssi_u7_from_i8(Radio.LastPacketRSSI);
+  frame->status.rssi_u7 = rssi_u7_from_i8(mlrs_last_rssi());
   frame->status.LQ_rc = lq;
   frame->status.LQ_serial = lq;
   uint8_t iv[MLRS_GCM_IV_LEN];
@@ -1888,11 +1955,11 @@ static void note_valid_rx() {
   radio_status_note_local();
 #if MLRS_OTA_IS_TX
   siw917_tx_note_mlrs_downlink(
-      g_lq, Radio.LastPacketRSSI, (int8_t)SNR_DESCALE(Radio.LastPacketSNRRaw));
+      g_lq, mlrs_last_rssi(), (int8_t)SNR_DESCALE(Radio.LastPacketSNRRaw));
 #else
   uplinkLQ = g_lq;
   linkStats.uplink_Link_quality = g_lq;
-  linkStats.uplink_RSSI_1 = Radio.LastPacketRSSI;
+  linkStats.uplink_RSSI_1 = mlrs_last_rssi();
   linkStats.uplink_SNR = (int8_t)SNR_DESCALE(Radio.LastPacketSNRRaw);
   connectionHasModelMatch = true;
   g_rate_scan_ms = g_last_rx_ms;
@@ -2064,7 +2131,7 @@ static void mlrs_tx_send_frame() {
     }
   }
   g_tx_air = 1;
-  Radio.TXnb((uint8_t *)&g_tx_frame, false, nullptr, SX12XX_Radio_All);
+  Radio.TXnb((uint8_t *)&g_tx_frame, false, nullptr, mlrs_tx_radio());
   ++g_tx_sent;
   g_fhss_need_hop = true;
   if (g_pending_protocol == ELRS_AIR_PROTOCOL_ELRS && !g_logged_switch_cmd) {
@@ -2093,8 +2160,16 @@ static void mlrs_tx_done() {
 }
 
 static bool mlrs_tx_rx_done(SX12xxDriverCommon::rx_status) {
-  memcpy(&g_rx_frame, Radio.RXdataBuffer, sizeof(g_rx_frame));
-  const uint8_t fail = check_rx_crc(&g_rx_frame);
+  tRxFrame copy;
+  memcpy(&copy, Radio.RXdataBuffer, sizeof(copy));
+  const uint8_t fail = check_rx_crc(&copy);
+  if (fail != 0 && mlrs_recent_good_copy()) {
+    return true; /* other radio's corrupt copy of a frame we already have */
+  }
+  if (fail == 0 && mlrs_is_duplicate(copy.pkt_counter)) {
+    return true; /* other radio's copy: do not re-run ARQ for the same seq */
+  }
+  memcpy(&g_rx_frame, &copy, sizeof(g_rx_frame));
   if (fail != 0) {
     g_last_rx_fail = fail;
     if (fail == 1) {
@@ -2109,6 +2184,8 @@ static bool mlrs_tx_rx_done(SX12xxDriverCommon::rx_status) {
   /* Seq is in the CRC'd header. Apply ACK here so the next uplink
    * (often packed in this same task pass after deferred ISR) is not
    * one seq late — that was 50% arq r at 31 Hz. Do not GCM here. */
+  mlrs_note_good_copy(g_rx_frame.pkt_counter);
+  Radio.GetLastPacketStats(); /* RSSI/SNR for linkstats and dynamic power */
   g_last_rx_ms = millis();
   rarq_received((uint8_t)g_rx_frame.status.seq_no);
   g_downlink_pending = 1;
@@ -2136,6 +2213,9 @@ static void mlrs_tx_process_downlink() {
   if (g_rarq_accept && g_rx_frame.status.payload_len > 0) {
     const uint8_t *p = g_rx_frame.payload;
     uint8_t len = (uint8_t)g_rx_frame.status.payload_len;
+    if (len > FRAME_RX_PAYLOAD_LEN) {
+      len = FRAME_RX_PAYLOAD_LEN;
+    }
     auto deliver = [](const uint8_t *f, uint8_t n) {
       if (f == nullptr || n == 0) {
         return;
@@ -2431,7 +2511,7 @@ static void mlrs_rx_air_tx(tRxFrame *frame) {
   }
   g_tlm_busy = 1;
   g_tlm_busy_ms = millis();
-  Radio.TXnb((uint8_t *)frame, false, nullptr, SX12XX_Radio_All);
+  Radio.TXnb((uint8_t *)frame, false, nullptr, mlrs_tx_radio());
   ++g_tx_sent;
 }
 
@@ -2446,10 +2526,16 @@ static void mlrs_rx_send_tlm() {
      * New pkt_counter is overlay GCM; run here after DIO/SPI finishes. */
     refresh_rx_frame(&g_rx_sent, g_lq);
     mlrs_rx_air_tx(&g_rx_sent);
-    g_tlm_ready = 0;
     /* TXnb already copied g_rx_sent. Seal the following seq on the
-     * ~24 ms airtime so the next send_slot stays TXnb-only. */
-    mlrs_rx_prepare_tlm();
+     * ~24 ms airtime so the next send_slot stays TXnb-only. If the next
+     * frame is already prepared, its data has left the queues: keep it and
+     * re-seal it so its counter follows the retry's (else up to 70 bytes of
+     * downlink were dropped per retry). */
+    if (g_tlm_ready) {
+      refresh_rx_frame(&g_rx_frame, g_lq);
+    } else {
+      mlrs_rx_prepare_tlm();
+    }
     return;
   }
   /* Do not GCM-seal the current seq here. A late first-time seal
@@ -2459,6 +2545,7 @@ static void mlrs_rx_send_tlm() {
     return;
   }
   memcpy(&g_rx_sent, &g_rx_frame, sizeof(g_rx_sent));
+  memcpy(g_rx_sent_plain, g_rx_frame_plain, sizeof(g_rx_sent_plain));
   g_rx_sent_valid = 1;
   tarq_note_sent((uint8_t)g_rx_frame.status.seq_no);
   g_tlm_ready = 0;
@@ -2661,6 +2748,9 @@ static void mlrs_rx_process_uplink() {
   } else if (g_tx_frame.status.payload_len > 0) {
     const uint8_t *p = g_tx_frame.payload;
     uint8_t len = (uint8_t)g_tx_frame.status.payload_len;
+    if (len > FRAME_TX_PAYLOAD_LEN) {
+      len = FRAME_TX_PAYLOAD_LEN;
+    }
     auto deliver = [](const uint8_t *f, uint8_t n) {
       if (f == nullptr || n == 0) {
         return;
@@ -2706,8 +2796,16 @@ static void mlrs_rx_process_uplink() {
 }
 
 static bool mlrs_rx_rx_done(SX12xxDriverCommon::rx_status) {
-  memcpy(&g_tx_frame, Radio.RXdataBuffer, sizeof(g_tx_frame));
-  const uint8_t fail = check_tx_crc(&g_tx_frame);
+  tTxFrame copy;
+  memcpy(&copy, Radio.RXdataBuffer, sizeof(copy));
+  const uint8_t fail = check_tx_crc(&copy);
+  if (fail != 0 && fail != 4 && mlrs_recent_good_copy()) {
+    return false; /* other radio's corrupt copy of a frame we already have */
+  }
+  if ((fail == 0 || fail == 4) && mlrs_is_duplicate(copy.pkt_counter)) {
+    return false; /* other radio's copy: already being processed */
+  }
+  memcpy(&g_tx_frame, &copy, sizeof(g_tx_frame));
   if (fail != 0 && fail != 4) {
     g_last_rf_ms = millis();
     g_last_rx_fail = fail;
@@ -2721,6 +2819,8 @@ static bool mlrs_rx_rx_done(SX12xxDriverCommon::rx_status) {
     return false;
   }
   /* fail 0 = full frame, fail 4 = CRC1 ok / payload CRC bad (stock CRC1_VALID). */
+  mlrs_note_good_copy(g_tx_frame.pkt_counter);
+  Radio.GetLastPacketStats(); /* RSSI/SNR for linkstats and the TX's dynpower */
   g_last_rf_ms = millis();
   g_last_rx_ms = millis();
   g_slot_rx = 1;
@@ -3527,7 +3627,12 @@ extern "C" bool mlrs_ota_handle_msp(const uint8_t *data, uint8_t len) {
   }
   if (len >= (4 + MLRS_GCM_SECRET_LEN) &&
       data[1] == ELRS_AIR_PROTOCOL_MLRS) {
+    const bool new_key =
+        memcmp(g_secret, data + 4, MLRS_GCM_SECRET_LEN) != 0 || !g_secret_ok;
     if (elrs_config_set_mlrs_secret(data + 4) == 0) {
+      if (new_key) {
+        mlrs_ota_reset_replay_window();
+      }
       (void)elrs_config_save();
       memcpy(g_secret, data + 4, MLRS_GCM_SECRET_LEN);
       g_secret_ok = 1;

@@ -899,7 +899,11 @@ static volatile uint32_t lr1121_busy_fast_max_iterations = 0;
 static volatile uint32_t lr1121_busy_fast_fail_count = 0;
 
 enum {
+#if defined(SIW917_ELRS_RADIO_LR2021) && SIW917_ELRS_RADIO_LR2021
+  LR1121_OP_SET_RX = 0x020C, /* LR20xx SetRx; 0x0209 is StopTimeoutOnPreamble */
+#else
   LR1121_OP_SET_RX = 0x0209,
+#endif
 };
 
 static inline void lr1121_busy_fast_record(uint32_t iterations, bool ready) {

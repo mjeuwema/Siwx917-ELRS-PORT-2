@@ -124,7 +124,8 @@ private:
   bool rxContinuousActive;
   bool rxFifoStageActive;
   volatile bool txInProgress;
-  volatile uint32_t txArmDioSequence;
+  volatile uint32_t txArmDioSequence;  // radio 1 DIO edge count at TX arm
+  volatile uint32_t txArmDioSequence2; // radio 2
   volatile bool lastTxStartSuccessful;
   volatile bool autoRxAfterTxArmed;
   bool modeSupportsFei;

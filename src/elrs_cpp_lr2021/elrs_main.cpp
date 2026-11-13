@@ -5349,8 +5349,21 @@ SendTelemetryPacket(OTA_Packet_s *otaPkt, OTA_Packet_s *otaPktGemini,
     Radio.CommitOutputPowerForNextTx();
   }
 
-  const SX12XX_Radio_Number_t transmittingRadio =
+  SX12XX_Radio_Number_t transmittingRadio =
       isRxTelemetryForcedOff() ? SX12XX_Radio_NONE : SX12XX_Radio_All;
+  // Upstream rx_main: in diversity (non-Gemini) mode send telemetry from one
+  // radio only. Both on one channel make two coherent emitters (nulls at the
+  // TX) and double the current. Packet RSSI is skipped in this timing build,
+  // so use the radio that delivered the last packet.
+  if (transmittingRadio == SX12XX_Radio_All && isDualRadio() && !geminiMode) {
+#if SIW917_ELRS_LR2021_SKIP_PACKET_STATUS
+    transmittingRadio = Radio.GetProcessingPacketRadio() == SX12XX_Radio_2
+                            ? SX12XX_Radio_2
+                            : SX12XX_Radio_1;
+#else
+    transmittingRadio = Radio.GetStrongestReceivingRadio();
+#endif
+  }
 
 #if SIW917_ELRS_LR2021_TXDONE_WATCHDOG
   // TX_DONE may preempt Radio.TXnb() before it returns. Arm first so the ISR
@@ -6209,6 +6222,11 @@ void mlrs_elrs_rx_accept_uplink(const uint8_t *payload, uint8_t len) {
   }
   if (len > ELRS_DATA_UL_BUFFER) {
     len = ELRS_DATA_UL_BUFFER;
+  }
+  /* One uplink can carry several CRSF items; handle the previous one before
+   * reusing the single buffer, or only the last item survived. */
+  if (dataUlReady) {
+    DataUlReceiveComplete();
   }
   memcpy(DataUlBuffer, payload, len);
   dataUlReady = true;

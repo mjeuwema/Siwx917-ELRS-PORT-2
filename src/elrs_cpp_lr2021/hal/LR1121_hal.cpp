@@ -188,6 +188,11 @@ extern "C" bool lr1121_hal_prepare_radio2_image_calibration(bool highBand) {
 // Static instance pointer
 LR1121Hal *LR1121Hal::instance = nullptr;
 
+// Set by LR1121Driver::Config() for its duration: rate changes can happen
+// while linked, and CalibFE/standby need the long BUSY wait.
+extern "C" volatile bool siw917_lr2021_config_active;
+volatile bool siw917_lr2021_config_active = false;
+
 //-----------------------------------------------------------------------------
 // Constructor
 //-----------------------------------------------------------------------------
@@ -351,7 +356,10 @@ void LR1121Hal::WriteCommand(uint16_t opcode,
     return;
   }
 
-  if (siw917Lr2021PolledReadOpcode(opcode)) {
+  // SetFs is sent from the timer ISR (TXnb idles the other radio, power
+  // commit idles both); the interrupt-driven SDK transfer is not ISR-safe.
+  if (siw917Lr2021PolledReadOpcode(opcode) ||
+      opcode == LR20XX_SYSTEM_SET_FS) {
     if (!lr1121_send_command_polled_pub(opcode, nullptr, 0)) {
       DBGLN("WriteCommand polled read failed (opcode=0x%04X)", opcode);
     }
@@ -440,7 +448,8 @@ void LR1121Hal::WriteCommand(uint16_t opcode, uint8_t *buffer, uint8_t size,
   }
 #endif
 #if SIW917_ELRS_STRICT_BARE_METAL_HOTPATH
-  if (attempted_fast_hot_command && connectionState != disconnected) {
+  if (attempted_fast_hot_command && connectionState != disconnected &&
+      !siw917_lr2021_config_active) {
     return;
   }
 #endif
@@ -479,6 +488,7 @@ void LR1121Hal::WriteCommand(uint16_t opcode, uint8_t *buffer, uint8_t size,
   if (!handled_hot_command &&
       (opcode == LR20XX_CMD_WRITE_RADIO_TX_FIFO ||
        opcode == LR20XX_RADIO_SET_RX ||
+       opcode == LR20XX_RADIO_SET_TX_PARAMS || // power commit before TX
        opcode == LR20XX_RADIO_SET_RF_FREQUENCY)) {
     command_ok = lr1121_send_command_polled_pub(opcode, tx_buffer, size);
     handled_hot_command = true;
@@ -613,12 +623,7 @@ void LR1121Hal::ReadCommand(uint8_t *buffer, uint8_t size,
       constexpr uint8_t maxResponseSize = 32U;
       uint8_t tx[commandSize + maxResponseSize] = {};
       uint8_t rx[commandSize + maxResponseSize];
-      if (size > maxResponseSize) {
-        DBGLN("ReadRadioRxFifo inline too large (size=%u)", size);
-        memset(buffer, 0, size);
-        last_command_opcode = 0;
-        return;
-      }
+      const bool longRead = size > maxResponseSize;
       tx[0] = buffer[0];
       tx[1] = buffer[1];
       const bool traceActive = lr1121_tlm_miss_irq_trace_active != 0U;
@@ -636,10 +641,19 @@ void LR1121Hal::ReadCommand(uint8_t *buffer, uint8_t size,
         return;
       }
       lr1121_cs_assert();
-      const bool ok = lr1121_spi_transfer_raw(
-          tx, rx, (uint16_t)(commandSize + size));
+      bool ok;
+      if (longRead) {
+        // mLRS frames (99 bytes) were zeroed here. Clock the opcode, then read
+        // the FIFO straight into the caller's buffer in the same CS window.
+        ok = lr1121_spi_transfer_raw(tx, rx, commandSize) &&
+             lr1121_spi_transfer_raw(nullptr, buffer, size);
+      } else {
+        ok = lr1121_spi_transfer_raw(tx, rx, (uint16_t)(commandSize + size));
+      }
       lr1121_cs_deassert();
-      if (ok) {
+      if (ok && longRead) {
+        // already in place
+      } else if (ok) {
         memcpy(buffer, rx + commandSize, size);
       } else {
         DBGLN("ReadRadioRxFifo inline transfer failed size=%u", size);
@@ -754,8 +768,9 @@ bool LR1121Hal::WaitOnBusy(SX12XX_Radio_Number_t radioNumber) {
   }
 
 #if SIW917_ELRS_BUSY_FAST_ONLY_WHEN_CONNECTED
-  if (connectionState == tentative || connectionState == connected ||
-      RXtimerState == tim_locked) {
+  if (!siw917_lr2021_config_active &&
+      (connectionState == tentative || connectionState == connected ||
+       RXtimerState == tim_locked)) {
     return false;
   }
 #endif
@@ -838,8 +853,12 @@ static void SIW917_ELRS_RAMFUNC_ATTR processDio1IrqNow() {
   // calls back into RX re-arm, so the level-held DIO line is deasserted first.
   if (LR1121Hal::instance && LR1121Hal::instance->IsrCallback_1) {
     LR1121Driver::instance = &Radio;
+    // This can preempt task/TOCK code between its radio select and its SPI
+    // transfer; put the previous selection back before returning.
+    const uint8_t previousRadio = lr1121_get_selected_radio();
     lr1121_select_radio(LR1121_RADIO_1);
     LR1121Hal::instance->IsrCallback_1();
+    lr1121_select_radio(previousRadio);
   }
 }
 
@@ -847,9 +866,10 @@ static void SIW917_ELRS_RAMFUNC_ATTR processDio1IrqNow() {
 static void SIW917_ELRS_RAMFUNC_ATTR processDio2IrqNow() {
   if (LR1121Hal::instance && LR1121Hal::instance->IsrCallback_2) {
     LR1121Driver::instance = &Radio;
+    const uint8_t previousRadio = lr1121_get_selected_radio();
     lr1121_select_radio(LR1121_RADIO_2);
     LR1121Hal::instance->IsrCallback_2();
-    lr1121_select_radio(LR1121_RADIO_1);
+    lr1121_select_radio(previousRadio);
   }
 }
 #endif
