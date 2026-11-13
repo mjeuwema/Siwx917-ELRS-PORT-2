@@ -186,6 +186,7 @@ private:
   void ClearRxFifoIrqFlags(uint8_t flags,
                            SX12XX_Radio_Number_t radioNumber);
   void SetDioFunctionIrq(SX12XX_Radio_Number_t radioNumber);
+  void ConfigureHfFemSwitch(SX12XX_Radio_Number_t radioNumber);
   void SetRxTimeoutStopOnPreamble(bool stopOnPreamble,
                                   SX12XX_Radio_Number_t radioNumber);
   void SetRxPath(bool isSubGHz, SX12XX_Radio_Number_t radioNumber);

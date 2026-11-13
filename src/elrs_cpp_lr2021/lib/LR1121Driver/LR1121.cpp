@@ -599,6 +599,7 @@ bool LR1121Driver::Begin(uint32_t minimumFrequency, uint32_t maximumFrequency) {
   SetRxPath(true, SX12XX_Radio_All);
   ConfigureRegulatorMode(SX12XX_Radio_All);
   SetDioFunctionIrq(SX12XX_Radio_All);
+  ConfigureHfFemSwitch(SX12XX_Radio_All);
   SetDioIrqParams();
   CalibrateAll(SX12XX_Radio_All);
   SeedFrontEndCalibrationRange(minimumFrequency, maximumFrequency,
@@ -1042,6 +1043,48 @@ void LR1121Driver::SetDioFunctionIrq(SX12XX_Radio_Number_t radioNumber) {
                    sizeof(dioFunction), radioNumber);
 }
 
+// 2.4 GHz FEM (RFX2401C TXEN/RXEN) driven by the LR2021 itself in RF-switch
+// mode, so the switching follows SetTx/SetRx with no host GPIO in the RF hot
+// path. SetDioFunction is only accepted in STDBY_RC (datasheet 5.1.1); Begin()
+// calls this while the radios are still there.
+void LR1121Driver::ConfigureHfFemSwitch(SX12XX_Radio_Number_t radioNumber) {
+#if LR2021_HF_FEM_PRESENT
+  static_assert(LR2021_HF_FEM_TXEN_DIO >= 5 && LR2021_HF_FEM_TXEN_DIO <= 11,
+                "FEM TXEN must be an LR2021 DIO5..DIO11");
+  static_assert(LR2021_HF_FEM_RXEN_DIO >= 5 && LR2021_HF_FEM_RXEN_DIO <= 11,
+                "FEM RXEN must be an LR2021 DIO5..DIO11");
+  static_assert(LR2021_HF_FEM_TXEN_DIO != LR2021_IRQ_DIO_NUM &&
+                    LR2021_HF_FEM_RXEN_DIO != LR2021_IRQ_DIO_NUM,
+                "FEM control DIOs must not share the IRQ DIO");
+  // DIO5/DIO6 only accept a sleep pull-up, which would key the FEM in sleep.
+  static_assert(LR2021_HF_FEM_TXEN_DIO > 6 && LR2021_HF_FEM_RXEN_DIO > 6,
+                "FEM control needs DIO7..DIO11 (DIO5/6 pull up)");
+
+  const struct {
+    uint8_t dio;
+    uint8_t modes;
+  } fem[2] = {
+      {(uint8_t)LR2021_HF_FEM_TXEN_DIO, LR20XX_RFSW_TX_HF},
+      {(uint8_t)LR2021_HF_FEM_RXEN_DIO, LR20XX_RFSW_RX_HF},
+  };
+  for (const auto &pin : fem) {
+    uint8_t function[2] = {
+        pin.dio,
+        (uint8_t)(LR20XX_DIO_FUNCTION_RF_SWITCH | LR20XX_DIO_SLEEP_PULL_DOWN),
+    };
+    hal.WriteCommand(LR20XX_SYSTEM_SET_DIO_FUNCTION, function,
+                     sizeof(function), radioNumber);
+    uint8_t config[2] = {pin.dio, pin.modes};
+    hal.WriteCommand(LR20XX_SYSTEM_SET_DIO_RF_SWITCH_CONFIG, config,
+                     sizeof(config), radioNumber);
+  }
+  printf("LR2021 HF FEM switch: TXEN=DIO%u (tx_hf) RXEN=DIO%u (rx_hf)\n",
+         (unsigned)LR2021_HF_FEM_TXEN_DIO, (unsigned)LR2021_HF_FEM_RXEN_DIO);
+#else
+  (void)radioNumber;
+#endif
+}
+
 uint16_t LR1121Driver::GetErrors(SX12XX_Radio_Number_t radioNumber) {
   uint8_t buffer[LR20XX_RESPONSE_STATUS_LEN + 2] = {};
   hal.WriteCommand(LR20XX_SYSTEM_GET_ERRORS, radioNumber);
@@ -1448,7 +1491,19 @@ void LR1121Driver::SetOutputPower(int8_t power, bool isSubGHz) {
       pwrPendingLF = pwrNew;
     }
   } else {
+#if LR2021_HF_FEM_PRESENT
+    // Callers ask for antenna dBm. Through the board's pad + FEM chain that is
+    // chip dBm + LR2021_HF_FEM_TX_GAIN_DB (siw917_board.h, not yet measured).
+    const int antennaDbm =
+        power > LR2021_HF_FEM_MAX_ANT_DBM ? LR2021_HF_FEM_MAX_ANT_DBM : power;
+    pwrNew = (uint8_t)(int8_t)constrain(
+        antennaDbm - LR2021_HF_FEM_TX_GAIN_DB, LR1121_POWER_MIN_HF_PA,
+        LR2021_HF_FEM_MAX_CHIP_DBM < LR1121_POWER_MAX_HF_PA
+            ? LR2021_HF_FEM_MAX_CHIP_DBM
+            : LR1121_POWER_MAX_HF_PA);
+#else
     pwrNew = constrain(power, LR1121_POWER_MIN_HF_PA, LR1121_POWER_MAX_HF_PA);
+#endif
 
     if ((pwrPendingHF == PWRPENDING_NONE && pwrCurrentHF != pwrNew) ||
         pwrPendingHF != pwrNew) {

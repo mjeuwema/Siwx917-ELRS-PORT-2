@@ -1,5 +1,8 @@
 #pragma once
 
+/* Board profile first: it only pre-defines defaults used below. */
+#include "siw917_board.h"
+
 /*
  * Timing-first RX profile for SiW917 ELRS.
  *

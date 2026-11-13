@@ -194,6 +194,16 @@ typedef enum {
 
 #define LR20XX_DIO_FUNCTION_NONE 0x00
 #define LR20XX_DIO_FUNCTION_IRQ 0x10
+#define LR20XX_DIO_FUNCTION_RF_SWITCH 0x20
+
+// SetDioRfSwitchConfig (0x0113) byte 3, datasheet Rev 2.2 Table 6-45:
+// rfu(2:0) | tx_hf | rx_hf | tx_lf | rx_lf | standby. A set bit drives the
+// DIO high while the chip is in that mode.
+#define LR20XX_RFSW_STANDBY 0x01
+#define LR20XX_RFSW_RX_LF 0x02
+#define LR20XX_RFSW_TX_LF 0x04
+#define LR20XX_RFSW_RX_HF 0x08
+#define LR20XX_RFSW_TX_HF 0x10
 #define LR20XX_DIO_SLEEP_PULL_NONE 0x00
 #define LR20XX_DIO_SLEEP_PULL_DOWN 0x01
 #define LR20XX_DIO_SLEEP_PULL_UP 0x02

@@ -49,6 +49,21 @@ if(EXISTS "${SIW917_GCM_SRC}")
         MLRS_HAVE_SI91X_WRAP=1
     )
 endif()
+#=============================================================================
+# Board profile (see src/siw917_board.h)
+#=============================================================================
+set(SIW917_BOARD "devkit" CACHE STRING
+    "Target board: devkit (SiW917 kit + radio modules) or gemini_b0 (Gemini RX/TX B0)")
+set_property(CACHE SIW917_BOARD PROPERTY STRINGS devkit gemini_b0)
+if(SIW917_BOARD STREQUAL "gemini_b0")
+    # PUBLIC on slc reaches both the SDK/C objects and the C++ executable, so
+    # the C radio helper and the C++ driver agree on the radio topology.
+    target_compile_definitions(slc PUBLIC SIW917_BOARD_GEMINI_B0=1)
+    message(STATUS "Board profile: Gemini RX/TX B0 (dual LR2021, shared TCXO, 2.4 GHz FEM)")
+elseif(NOT SIW917_BOARD STREQUAL "devkit")
+    message(FATAL_ERROR "Unknown SIW917_BOARD '${SIW917_BOARD}' (devkit or gemini_b0)")
+endif()
+
 set(SIW917_BLE_SDK_SOURCES
     "${WISECONNECT3_SDK_DIR}/components/device/silabs/si91x/wireless/ble/src/rsi_ble_gap_apis.c"
     "${WISECONNECT3_SDK_DIR}/components/device/silabs/si91x/wireless/ble/src/rsi_ble_gatt_apis.c"
@@ -128,6 +143,9 @@ set(ELRS_CPP_SOURCES
     "${ELRS_CPP_LIB_DIR}/rx-crsf/SiW917RXEndpoint.cpp"
 )
 
+if(SIW917_BOARD STREQUAL "gemini_b0" AND NOT ELRS_CPP_DIR MATCHES "elrs_cpp_lr2021/?$")
+    message(FATAL_ERROR "gemini_b0 needs ELRS_CPP_DIR=../src/elrs_cpp_lr2021")
+endif()
 list(APPEND ELRS_CPP_SOURCES "../src/mlrs_ota/mlrs_ota.cpp")
 list(APPEND ELRS_CPP_SOURCES "../src/mlrs_ota/mlrs_aes_gcm.cpp")
 list(APPEND ELRS_CPP_SOURCES "../src/mlrs_ota/mlrs_mavlinkx.cpp")

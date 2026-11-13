@@ -33,6 +33,11 @@
  */
 
 #include "status_led.h"
+#include "siw917_board.h"
+#if SIW917_BOARD_RGB_LED
+/* Before the local register macros below, which reuse SDK field names. */
+#include "sl_si91x_driver_gpio.h"
+#endif
 #include <stdio.h>
 #include <stdint.h>
 #include "cmsis_os2.h"
@@ -176,16 +181,65 @@ static pattern_state_t wifi_pattern_state = PATTERN_BLINK1_ON;
  * Private Functions
  ******************************************************************************/
 
+#if SIW917_BOARD_RGB_LED
+/*
+ * Board RGB LED (siw917_board.h). Pins are configured through the SDK GPIO
+ * driver, which also hands the pads from the NWP to the M4. Each status mode
+ * picks a colour; the existing blink state machine then switches that colour
+ * on and off through write_led().
+ */
+#define LED_COLOR_RED   0x01U
+#define LED_COLOR_GREEN 0x02U
+#define LED_COLOR_BLUE  0x04U
+
+static uint8_t led_color = LED_COLOR_GREEN;
+
+static void rgb_write_pin(uint8_t gpio, bool lit)
+{
+    sl_gpio_t pin = { SL_GPIO_PORT_A, gpio };
+    const bool high = SIW917_BOARD_LED_ACTIVE_LOW ? !lit : lit;
+    if (high) {
+        (void)sl_gpio_driver_set_pin(&pin);
+    } else {
+        (void)sl_gpio_driver_clear_pin(&pin);
+    }
+}
+
+static uint8_t color_for_mode(status_led_mode_t mode)
+{
+    switch (mode) {
+        case LED_MODE_BINDING:
+        case LED_MODE_WIFI:
+            return LED_COLOR_BLUE;
+        case LED_MODE_ERROR:
+            return LED_COLOR_RED;
+        case LED_MODE_DISCONNECTED:
+        case LED_MODE_TENTATIVE:
+        case LED_MODE_CONNECTED:
+        case LED_MODE_BOOT:
+        case LED_MODE_OFF:
+        default:
+            return LED_COLOR_GREEN;
+    }
+}
+#endif
+
 /**
- * @brief Write to LED0 (GPIO_10)
+ * @brief Write to the status LED (LED0 on GPIO_10, or the board RGB LED)
  */
 static void write_led(bool on)
 {
+#if SIW917_BOARD_RGB_LED
+    rgb_write_pin(SIW917_BOARD_LED_RED_GPIO, on && (led_color & LED_COLOR_RED));
+    rgb_write_pin(SIW917_BOARD_LED_GREEN_GPIO, on && (led_color & LED_COLOR_GREEN));
+    rgb_write_pin(SIW917_BOARD_LED_BLUE_GPIO, on && (led_color & LED_COLOR_BLUE));
+#else
     /* Citation: siw917x-family-rm.pdf Section 11.12.4
      * BIT_LOAD_REG bit 0 = output value
      * LEDs are active-high per ug590-brd2708a-user-guide.pdf Section 3.4
      */
     BIT_LOAD_REG_10 = on ? 1UL : 0UL;
+#endif
     led_state = on;
 }
 
@@ -205,7 +259,47 @@ int status_led_init(void)
     CLK_ENABLE_SET_REG2 = EGPIO_PCLK_ENABLE_BIT;
     CLK_ENABLE_SET_REG3 = EGPIO_CLK_ENABLE_BIT;
     LED_DBG("  EGPIO clocks enabled for LED0\n");
-    
+
+#if SIW917_BOARD_RGB_LED
+    {
+        static const uint8_t pins[3] = {
+            SIW917_BOARD_LED_RED_GPIO,
+            SIW917_BOARD_LED_GREEN_GPIO,
+            SIW917_BOARD_LED_BLUE_GPIO,
+        };
+        sl_status_t status = sl_gpio_driver_init();
+        if (status != SL_STATUS_OK && status != SL_STATUS_ALREADY_INITIALIZED) {
+            LED_DBG("  sl_gpio_driver_init failed: 0x%04lX\n", (unsigned long)status);
+            return -1;
+        }
+        for (unsigned i = 0; i < 3U; ++i) {
+            /* Drive the pin to "off" before making it an output. */
+            rgb_write_pin(pins[i], false);
+            sl_si91x_gpio_pin_config_t cfg = {
+                { SL_GPIO_PORT_A, pins[i] }, GPIO_OUTPUT
+            };
+            status = sl_gpio_set_configuration(cfg);
+            if (status != SL_STATUS_OK) {
+                LED_DBG("  LED GPIO_%u config failed: 0x%04lX\n",
+                        (unsigned)pins[i], (unsigned long)status);
+                return -1;
+            }
+            rgb_write_pin(pins[i], false);
+        }
+        led_color = color_for_mode(LED_MODE_OFF);
+        write_led(false);
+        current_mode = LED_MODE_OFF;
+        last_toggle_tick = osKernelGetTickCount();
+        initialized = true;
+        LED_DBG("RGB status LED ready: R=GPIO_%u G=GPIO_%u B=GPIO_%u (active %s)\n",
+                (unsigned)SIW917_BOARD_LED_RED_GPIO,
+                (unsigned)SIW917_BOARD_LED_GREEN_GPIO,
+                (unsigned)SIW917_BOARD_LED_BLUE_GPIO,
+                SIW917_BOARD_LED_ACTIVE_LOW ? "low" : "high");
+        return 0;
+    }
+#endif
+
     /***************************************************************************
      * LED0 Configuration (GPIO_10)
      **************************************************************************/
@@ -272,6 +366,9 @@ void status_led_set_mode(status_led_mode_t mode)
     current_mode = mode;
     last_toggle_tick = osKernelGetTickCount();
     wifi_pattern_state = PATTERN_BLINK1_ON;  /* Reset pattern state */
+#if SIW917_BOARD_RGB_LED
+    led_color = color_for_mode(mode);
+#endif
     
     /* Set initial state for the new mode */
     switch (mode) {

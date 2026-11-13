@@ -27,6 +27,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include "siw917_board.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -125,7 +126,11 @@ typedef enum {
  */
 #define ELRS_TX_POWER_MAX_DBM       ((int8_t)20)
 #define ELRS_TX_POWER_SUBGHZ_MAX_DBM ((int8_t)22)
+/* Bare LR2021/LR1121 HF PA limit; a board with a 2.4 GHz FEM raises this in
+ * siw917_board.h (the value is then antenna dBm, not chip dBm). */
+#ifndef ELRS_TX_POWER_2G4_MAX_DBM
 #define ELRS_TX_POWER_2G4_MAX_DBM   ((int8_t)13)
+#endif
 
 /*******************************************************************************
  * Regulatory Domain Options
