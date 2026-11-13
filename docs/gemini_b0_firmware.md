@@ -122,7 +122,6 @@ Fixed, both roles unless noted:
 
 Not fixed (need a design decision or hardware to test):
 
-- GCM counters: no re-reservation during a session longer than 2^20 frames (5.8 h at 50 Hz). A power-off after that restarts below used counters under the same key (IV reuse). Each start also burns 2^20, so after ~4000 starts the counter saturates.
 - Flash writes (`elrs_config_save`, osDelay 50) from inside mLRS uplink processing; the next uplink can overwrite the frame being parsed.
 - TX: a failed TX start or lost TX_DONE has no recovery (upstream relies on TX_DONE to hop); the RX has a watchdog, the TX does not.
 - RX first SYNC heard by both radios can be processed twice in task context, rewinding the nonce one slot.
@@ -131,3 +130,32 @@ Not fixed (need a design decision or hardware to test):
 - WiFi `/lr1121.json` and the LR1121 firmware upload path run LR1121 commands on an LR2021 (WiFi mode only).
 - MAVLinkX encoding of message IDs >= 65536 does not round-trip (no common message uses them).
 - RX keeps skipping packet status in its hot path (its existing timing choice), so the RX reports no uplink RSSI/SNR.
+
+## mLRS GCM counters (2026-11-12)
+
+The AES-GCM IV counter was 32 bits, reserved in flash 2^20 at a time at each
+mLRS start, with no renewal during a session. That allowed IV reuse after a
+session longer than 2^20 frames (5.8 h at 50 Hz) ended by a power cut, and
+the counter saturated after about 4000 starts.
+
+Now:
+
+- Each direction keeps a 48-bit logical counter. The low 32 bits are the
+  existing `pkt_counter` on the wire; bits 32..47 go in IV bytes 5..6, which
+  were always zero. While a counter is below 2^32 the IV and wire format are
+  exactly the August ones, so the change is compatible with existing peers.
+- The receiver estimates bits 32..47 from its highest accepted counter
+  (SRTP-style rollover); if authentication fails it retries once a rollover
+  ahead, from an untouched copy of the ciphertext.
+- A frame is transmitted only if its counter is inside the reservation that
+  has been written to flash. Each save reserves 2^24 (~93 h at 50 Hz). The
+  task loop renews 2^16 before the limit, at most every 5 s if a save fails;
+  until a save succeeds, transmission is held and hopping continues.
+- Bits 32..47 of both counters are stored in config reserved bytes 12..15
+  (zero on older configs, so stored values carry over).
+- A rebind (new key) clears the receive high-water mark.
+
+Host test: `tests/mlrs_gcm_counter/run.cmd` (MSVC). It extracts the code from
+`src/mlrs_ota` and checks IV compatibility, uniqueness and durability across
+power cuts with renewals, held TX on failed saves, rollover estimation,
+replay rejection and exhaustion. Passes on both branches.

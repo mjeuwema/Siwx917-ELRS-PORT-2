@@ -17,6 +17,10 @@ extern "C" {
 #define ELRS_RESERVED_MLRS_BAND_OFFSET 24
 #define ELRS_RESERVED_MLRS_GCM_SEND_OFFSET 16
 #define ELRS_RESERVED_MLRS_GCM_RECV_OFFSET 20
+/* Bits 32..47 of the 48-bit GCM counters (uint16 LE). Zero on configs
+ * written before 2026-11, which keeps the stored values unchanged. */
+#define ELRS_RESERVED_MLRS_GCM_SEND_HI_OFFSET 12
+#define ELRS_RESERVED_MLRS_GCM_RECV_HI_OFFSET 14
 #define ELRS_RESERVED_BIND_PHRASE_OFFSET 0
 
 #ifndef MSP_ELRS_RXTX_CONFIG

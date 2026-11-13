@@ -103,7 +103,23 @@ extern uint8_t uplinkLQ;
 #define MLRS_HOP_MAX_SKIP 6
 #define MLRS_HOP_SCORE_LQ 90
 #define MLRS_GCM_CTR_BOOT_GAP 1024U
-#define MLRS_GCM_CTR_RESERVE (1U << 20)
+/*
+ * AES-GCM IV counters (both directions, 48-bit logical).
+ *
+ * The wire carries the low 32 bits (pkt_counter); bits 32..47 go in IV bytes
+ * 5..6 and the receiver estimates them from its highest accepted counter
+ * (SRTP-style rollover). Until a counter passes 2^32 the IV and wire format
+ * are exactly the original ones.
+ *
+ * Never transmit a counter at or past g_send_limit, the reservation that has
+ * been written to flash. Each save reserves 2^24 counters (~93 h at 50 Hz);
+ * the loop renews 2^16 before the limit, so a session never needs a flash
+ * write in practice and a power-off can never restart below a used counter.
+ */
+#define MLRS_GCM_CTR_RESERVE (1ULL << 24)
+#define MLRS_GCM_CTR_RENEW_MARGIN (1ULL << 16)
+#define MLRS_GCM_CTR_MAX ((1ULL << 48) - 1ULL)
+#define MLRS_GCM_CTR_RETRY_MS 5000U
 #define FHSS_MAX_HOPS 25
 #define FHSS_NUM_915 25
 #define FHSS_BIND_CH_915 19
@@ -370,8 +386,12 @@ static void mlrs_note_good_copy(uint32_t counter) {
 }
 static mlrs_gcm_ctx_t g_gcm_up = {};
 static mlrs_gcm_ctx_t g_gcm_dn = {};
-static uint32_t g_send_counter = 1;
-static uint32_t g_recv_highest = 0;
+static uint64_t g_send_counter = 1;  /* next counter to hand out */
+static uint64_t g_send_limit = 0;    /* durable reservation (flash) */
+static uint64_t g_recv_highest = 0;
+static uint8_t g_ctr_exhausted = 0;
+static uint32_t g_ctr_persist_try_ms = 0;
+static uint32_t g_ctr_tx_blocked = 0;
 static uint8_t g_gcm_ready = 0;
 static uint8_t g_secret[MLRS_GCM_SECRET_LEN] = {};
 static uint8_t g_secret_ok = 0;
@@ -593,38 +613,91 @@ static void put_u32_le(uint8_t *p, uint32_t v) {
   p[3] = (uint8_t)(v >> 24);
 }
 
-static void persist_gcm_counters() {
+static uint16_t u16_le(const uint8_t *p) {
+  return (uint16_t)(p[0] | ((uint16_t)p[1] << 8));
+}
+
+static void put_u16_le(uint8_t *p, uint16_t v) {
+  p[0] = (uint8_t)v;
+  p[1] = (uint8_t)(v >> 8);
+}
+
+static void put_ctr48(elrs_config_t *cfg, uint8_t lo_off, uint8_t hi_off,
+                      uint64_t v) {
+  put_u32_le(&cfg->reserved[lo_off], (uint32_t)v);
+  put_u16_le(&cfg->reserved[hi_off], (uint16_t)(v >> 32));
+}
+
+static uint64_t get_ctr48(const elrs_config_t *cfg, uint8_t lo_off,
+                          uint8_t hi_off) {
+  return (uint64_t)u32_le(&cfg->reserved[lo_off]) |
+         ((uint64_t)u16_le(&cfg->reserved[hi_off]) << 32);
+}
+
+/* Reserve counters up to g_send_counter + RESERVE in flash. Only a successful
+ * save moves g_send_limit, so transmission stays held if flash fails.
+ * elrs_config_save() stalls ~50 ms: called at mLRS start/stop and, rarely,
+ * by mlrs_ctr_service() when the reservation runs low. */
+static bool persist_gcm_counters() {
   elrs_config_t *cfg = elrs_config_get();
   if (cfg == nullptr) {
-    return;
+    return false;
   }
-  /* Reserve a block of IVs so a crash cannot reuse counters. Never call
-   * elrs_config_save() from the hopping loop: it osDelay(50) + flash write. */
-  uint32_t send_mark = g_send_counter + MLRS_GCM_CTR_RESERVE;
-  if (send_mark < g_send_counter) {
-    send_mark = 0xFFFFFFFFu;
+  uint64_t mark = g_send_counter + MLRS_GCM_CTR_RESERVE;
+  if (mark > MLRS_GCM_CTR_MAX) {
+    mark = MLRS_GCM_CTR_MAX;
   }
-  put_u32_le(&cfg->reserved[ELRS_RESERVED_MLRS_GCM_SEND_OFFSET], send_mark);
-  put_u32_le(&cfg->reserved[ELRS_RESERVED_MLRS_GCM_RECV_OFFSET], g_recv_highest);
-  (void)elrs_config_save();
+  put_ctr48(cfg, ELRS_RESERVED_MLRS_GCM_SEND_OFFSET,
+            ELRS_RESERVED_MLRS_GCM_SEND_HI_OFFSET, mark);
+  put_ctr48(cfg, ELRS_RESERVED_MLRS_GCM_RECV_OFFSET,
+            ELRS_RESERVED_MLRS_GCM_RECV_HI_OFFSET, g_recv_highest);
+  if (elrs_config_save() != 0) {
+    return false;
+  }
+  g_send_limit = mark;
+  return true;
 }
 
 static void load_gcm_counters() {
   elrs_config_t *cfg = elrs_config_get();
-  uint32_t send = 0;
-  uint32_t recv = 0;
+  uint64_t send = 0;
+  uint64_t recv = 0;
   if (cfg != nullptr) {
-    send = u32_le(&cfg->reserved[ELRS_RESERVED_MLRS_GCM_SEND_OFFSET]);
-    recv = u32_le(&cfg->reserved[ELRS_RESERVED_MLRS_GCM_RECV_OFFSET]);
+    send = get_ctr48(cfg, ELRS_RESERVED_MLRS_GCM_SEND_OFFSET,
+                     ELRS_RESERVED_MLRS_GCM_SEND_HI_OFFSET);
+    recv = get_ctr48(cfg, ELRS_RESERVED_MLRS_GCM_RECV_OFFSET,
+                     ELRS_RESERVED_MLRS_GCM_RECV_HI_OFFSET);
   }
+  /* The stored mark is above every counter used so far. Nothing above it is
+   * reserved until persist_gcm_counters() succeeds. */
   g_send_counter = send + MLRS_GCM_CTR_BOOT_GAP;
-  if (g_send_counter == 0) {
-    g_send_counter = 1;
+  if (g_send_counter == 0 || g_send_counter > MLRS_GCM_CTR_MAX) {
+    g_send_counter = (send >= MLRS_GCM_CTR_MAX) ? MLRS_GCM_CTR_MAX : 1;
   }
+  g_ctr_exhausted = (g_send_counter >= MLRS_GCM_CTR_MAX) ? 1 : 0;
+  g_send_limit = send;
   g_recv_highest = recv;
 }
 
-static bool replay_ok(uint32_t counter, bool allow_last) {
+/* True while every counter handed out is inside the durable reservation. */
+static bool mlrs_send_counter_reserved() {
+  return g_ctr_exhausted == 0 && g_send_counter <= g_send_limit;
+}
+
+/* Low 32 bits on the wire; estimate bits 32..47 from the highest accepted
+ * counter. A value far below the last one means the sender crossed 2^32. */
+static uint64_t estimate_recv_counter(uint32_t lo) {
+  const uint64_t hi = g_recv_highest >> 32;
+  const uint32_t last_lo = (uint32_t)g_recv_highest;
+  uint64_t est = (hi << 32) | lo;
+  if (lo < last_lo && (uint32_t)(last_lo - lo) > 0x80000000UL &&
+      est + (1ULL << 32) <= MLRS_GCM_CTR_MAX) {
+    est += (1ULL << 32);
+  }
+  return est;
+}
+
+static bool replay_ok(uint64_t counter, bool allow_last) {
   if (allow_last) {
     if (counter < g_recv_highest) {
       return false;
@@ -650,16 +723,40 @@ extern "C" void mlrs_ota_reset_replay_window(void) {
   g_recv_highest = 0;
   elrs_config_t *cfg = elrs_config_get();
   if (cfg != nullptr) {
-    put_u32_le(&cfg->reserved[ELRS_RESERVED_MLRS_GCM_RECV_OFFSET], 0);
+    put_ctr48(cfg, ELRS_RESERVED_MLRS_GCM_RECV_OFFSET,
+              ELRS_RESERVED_MLRS_GCM_RECV_HI_OFFSET, 0);
   }
 }
 
-static uint32_t next_send_counter() {
-  const uint32_t c = g_send_counter++;
-  if (g_send_counter == 0) {
-    g_send_counter = 1;
+static uint64_t next_send_counter() {
+  if (g_send_counter >= MLRS_GCM_CTR_MAX) {
+    /* 2^48 frames: never reached in practice. Hold transmission rather than
+     * reuse an IV; a rebind (new key) starts a fresh counter space. */
+    g_ctr_exhausted = 1;
+    return MLRS_GCM_CTR_MAX;
   }
-  return c;
+  return g_send_counter++;
+}
+
+/* Renew the reservation from the task loop before it runs out. Rare: once per
+ * ~2^24 frames, or every 5 s while a save keeps failing. */
+static void mlrs_ctr_service() {
+  if (g_ctr_exhausted || g_send_counter + MLRS_GCM_CTR_RENEW_MARGIN <= g_send_limit) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (g_ctr_persist_try_ms != 0 &&
+      (uint32_t)(now - g_ctr_persist_try_ms) < MLRS_GCM_CTR_RETRY_MS) {
+    return;
+  }
+  g_ctr_persist_try_ms = (now != 0) ? now : 1;
+  if (persist_gcm_counters()) {
+    printf("[mLRS] GCM counter reservation renewed to %lu:%lu\n",
+           (unsigned long)(g_send_limit >> 32), (unsigned long)g_send_limit);
+  } else {
+    printf("[mLRS] GCM counter reservation save failed; TX held (%lu)\n",
+           (unsigned long)g_ctr_tx_blocked);
+  }
 }
 
 static void load_or_make_secret() {
@@ -1632,7 +1729,8 @@ static void pack_tx_frame(tTxFrame *frame, const uint16_t rc[16],
     payload_len = FRAME_TX_PAYLOAD_LEN;
   }
   frame->sync_word = g_sync_word;
-  frame->pkt_counter = next_send_counter();
+  const uint64_t send_ctr = next_send_counter();
+  frame->pkt_counter = (uint32_t)send_ctr;
   frame->status.seq_no = seq & 0x7;
   frame->status.ack = ack ? 1 : 0;
   frame->status.frame_type = (g_pending_protocol == ELRS_AIR_PROTOCOL_ELRS)
@@ -1671,7 +1769,7 @@ static void pack_tx_frame(tTxFrame *frame, const uint16_t rc[16],
   crc_accumulate_buf(&crc, (uint8_t *)frame, 11);
   frame->crc1 = crc;
   uint8_t iv[MLRS_GCM_IV_LEN];
-  mlrs_gcm_make_iv(&g_gcm_up, MLRS_GCM_DIR_UPLINK, frame->pkt_counter, iv);
+  mlrs_gcm_make_iv48(&g_gcm_up, MLRS_GCM_DIR_UPLINK, send_ctr, iv);
   mlrs_gcm_seal(&g_gcm_up, iv, (uint8_t *)frame, FRAME_TX_AAD_LEN,
                 (uint8_t *)&frame->rc1, FRAME_TX_SEAL_LEN, frame->tag,
                 FRAME_GCM_TAG_LEN);
@@ -1704,13 +1802,28 @@ static uint8_t check_tx_crc(const tTxFrame *frame) {
 
 static uint8_t open_tx_gcm(tTxFrame *frame) {
   uint8_t iv[MLRS_GCM_IV_LEN];
-  mlrs_gcm_make_iv(&g_gcm_up, MLRS_GCM_DIR_UPLINK, frame->pkt_counter, iv);
+  uint64_t ctr = estimate_recv_counter(frame->pkt_counter);
+  /* A failed open may zero the data; keep a copy for the one retry. */
+  uint8_t sealed[FRAME_TX_SEAL_LEN];
+  memcpy(sealed, &frame->rc1, sizeof(sealed));
+  mlrs_gcm_make_iv48(&g_gcm_up, MLRS_GCM_DIR_UPLINK, ctr, iv);
   if (!mlrs_gcm_open(&g_gcm_up, iv, (const uint8_t *)frame, FRAME_TX_AAD_LEN,
                      (uint8_t *)&frame->rc1, FRAME_TX_SEAL_LEN, frame->tag,
                      FRAME_GCM_TAG_LEN)) {
-    return 5;
+    /* The sender may have crossed 2^32 while we were not listening. */
+    if (ctr + (1ULL << 32) > MLRS_GCM_CTR_MAX) {
+      return 5;
+    }
+    ctr += (1ULL << 32);
+    memcpy(&frame->rc1, sealed, sizeof(sealed));
+    mlrs_gcm_make_iv48(&g_gcm_up, MLRS_GCM_DIR_UPLINK, ctr, iv);
+    if (!mlrs_gcm_open(&g_gcm_up, iv, (const uint8_t *)frame, FRAME_TX_AAD_LEN,
+                       (uint8_t *)&frame->rc1, FRAME_TX_SEAL_LEN, frame->tag,
+                       FRAME_GCM_TAG_LEN)) {
+      return 5;
+    }
   }
-  if (!replay_ok(frame->pkt_counter, false)) {
+  if (!replay_ok(ctr, false)) {
     return 6;
   }
   return 0;
@@ -1747,7 +1860,8 @@ static void pack_rx_frame(tRxFrame *frame, uint8_t seq, uint8_t lq, bool ack,
     payload_len = FRAME_RX_PAYLOAD_LEN;
   }
   frame->sync_word = g_sync_word;
-  frame->pkt_counter = next_send_counter();
+  const uint64_t send_ctr = next_send_counter();
+  frame->pkt_counter = (uint32_t)send_ctr;
   frame->status.seq_no = seq & 0x7;
   frame->status.ack = ack ? 1 : 0;
   frame->status.frame_type = FRAME_TYPE_RX;
@@ -1765,7 +1879,7 @@ static void pack_rx_frame(tRxFrame *frame, uint8_t seq, uint8_t lq, bool ack,
     memcpy(g_rx_frame_plain, frame->payload, FRAME_RX_PAYLOAD_LEN);
   }
   uint8_t iv[MLRS_GCM_IV_LEN];
-  mlrs_gcm_make_iv(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, frame->pkt_counter, iv);
+  mlrs_gcm_make_iv48(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, send_ctr, iv);
   mlrs_gcm_seal(&g_gcm_dn, iv, (uint8_t *)frame, FRAME_RX_AAD_LEN, frame->payload,
                 FRAME_RX_PAYLOAD_LEN, frame->tag, FRAME_GCM_TAG_LEN);
   uint16_t crc;
@@ -1778,12 +1892,13 @@ static void refresh_rx_frame(tRxFrame *frame, uint8_t lq) {
   memcpy(frame->payload,
          (frame == &g_rx_sent) ? g_rx_sent_plain : g_rx_frame_plain,
          FRAME_RX_PAYLOAD_LEN);
-  frame->pkt_counter = next_send_counter();
+  const uint64_t send_ctr = next_send_counter();
+  frame->pkt_counter = (uint32_t)send_ctr;
   frame->status.rssi_u7 = rssi_u7_from_i8(mlrs_last_rssi());
   frame->status.LQ_rc = lq;
   frame->status.LQ_serial = lq;
   uint8_t iv[MLRS_GCM_IV_LEN];
-  mlrs_gcm_make_iv(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, frame->pkt_counter, iv);
+  mlrs_gcm_make_iv48(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, send_ctr, iv);
   mlrs_gcm_seal(&g_gcm_dn, iv, (uint8_t *)frame, FRAME_RX_AAD_LEN, frame->payload,
                 FRAME_RX_PAYLOAD_LEN, frame->tag, FRAME_GCM_TAG_LEN);
   uint16_t crc;
@@ -1812,13 +1927,26 @@ static uint8_t check_rx_crc(const tRxFrame *frame) {
 
 static uint8_t open_rx_gcm(tRxFrame *frame) {
   uint8_t iv[MLRS_GCM_IV_LEN];
-  mlrs_gcm_make_iv(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, frame->pkt_counter, iv);
+  uint64_t ctr = estimate_recv_counter(frame->pkt_counter);
+  uint8_t sealed[FRAME_RX_PAYLOAD_LEN];
+  memcpy(sealed, frame->payload, sizeof(sealed));
+  mlrs_gcm_make_iv48(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, ctr, iv);
   if (!mlrs_gcm_open(&g_gcm_dn, iv, (const uint8_t *)frame, FRAME_RX_AAD_LEN,
                      frame->payload, FRAME_RX_PAYLOAD_LEN, frame->tag,
                      FRAME_GCM_TAG_LEN)) {
-    return 5;
+    if (ctr + (1ULL << 32) > MLRS_GCM_CTR_MAX) {
+      return 5;
+    }
+    ctr += (1ULL << 32);
+    memcpy(frame->payload, sealed, sizeof(sealed));
+    mlrs_gcm_make_iv48(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, ctr, iv);
+    if (!mlrs_gcm_open(&g_gcm_dn, iv, (const uint8_t *)frame, FRAME_RX_AAD_LEN,
+                       frame->payload, FRAME_RX_PAYLOAD_LEN, frame->tag,
+                       FRAME_GCM_TAG_LEN)) {
+      return 5;
+    }
   }
-  if (!replay_ok(frame->pkt_counter, true)) {
+  if (!replay_ok(ctr, true)) {
     return 6;
   }
   return 0;
@@ -2129,6 +2257,13 @@ static void mlrs_tx_send_frame() {
       Radio.SetFrequencyReg(freq, SX12XX_Radio_All, false, 0);
       g_tx_tuned_freq = freq;
     }
+  }
+  if (!mlrs_send_counter_reserved()) {
+    /* No durable IV reservation for this counter: do not transmit. Keep
+     * hopping so the RX stays in step until the save succeeds. */
+    ++g_ctr_tx_blocked;
+    g_fhss_need_hop = true;
+    return;
   }
   g_tx_air = 1;
   Radio.TXnb((uint8_t *)&g_tx_frame, false, nullptr, mlrs_tx_radio());
@@ -2504,6 +2639,10 @@ static void mlrs_rx_apply_tlm_power(bool commit) {
 
 static void mlrs_rx_air_tx(tRxFrame *frame) {
   if (g_tlm_busy) {
+    return;
+  }
+  if (!mlrs_send_counter_reserved()) {
+    ++g_ctr_tx_blocked; /* no durable IV reservation: do not transmit */
     return;
   }
   if (Radio.HasPendingOutputPower()) {
@@ -2900,7 +3039,9 @@ static void start_mlrs() {
     return;
   }
   load_gcm_counters();
-  persist_gcm_counters();
+  if (!persist_gcm_counters()) {
+    printf("[mLRS] GCM counter reservation save failed; TX held until it succeeds\n");
+  }
   fhss_generate();
   g_saved_tick = hwTimer::callbackTick;
   g_saved_tock = hwTimer::callbackTock;
@@ -3049,7 +3190,7 @@ static void stop_mlrs() {
   mlrs_mavlinkx_reset();
   arq_init();
   hwTimer::stop();
-  persist_gcm_counters();
+  (void)persist_gcm_counters();
   Radio.SetTxIdleMode();
   Radio.ClearIrqStatus(SX12XX_Radio_All);
   Radio.RXdoneCallback = g_saved_rx_cb;
@@ -3344,6 +3485,9 @@ extern "C" void mlrs_ota_on_elrs_ready(void) {
 }
 
 extern "C" void mlrs_ota_loop(void) {
+  if (g_active) {
+    mlrs_ctr_service();
+  }
 #if MLRS_OTA_IS_TX
   if (!(g_active && g_tx_send_pending)) {
     mlrs_mbridge_poll();
