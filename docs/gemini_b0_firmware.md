@@ -349,8 +349,8 @@ CRSF on USART0/UART1.
   lists an integrated T/R switch, and Ezurio's reference design uses
   ULP_GPIO_0/4/5 as ordinary GPIO, so 4.1.2's setting fits the module. On
   Gemini B0 those three pads are unconnected, so neither setting drives
-  anything on the board. If Wi-Fi or BLE is weak on a 3.5.2 build, suspect
-  the 3.5.2 setting.
+  anything on the board. The 3.5.2 branches select the integrated switch for
+  Gemini B0 explicitly since 2026-11-13 (src/siw917_wifi_config.c).
 - **`SL_SI91X_GSPI_DMA`** is now set by the `sl_gspi` component, so GSPI DMA
   would go through the SL DMA driver. The radio SPI runs with DMA off (FIFO
   interrupt mode), so radio transfers are unchanged. The SDK's
