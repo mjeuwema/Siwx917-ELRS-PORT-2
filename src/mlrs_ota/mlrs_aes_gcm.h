@@ -33,6 +33,10 @@ void mlrs_gcm_derive(const uint8_t uid[6],
                      mlrs_gcm_ctx_t *uplink, mlrs_gcm_ctx_t *downlink);
 void mlrs_gcm_make_iv(const mlrs_gcm_ctx_t *ctx, uint8_t dir, uint32_t counter,
                       uint8_t iv[MLRS_GCM_IV_LEN]);
+/* Same IV with a 48-bit counter: bits 32..47 go in IV bytes 5..6, which are
+ * zero in mlrs_gcm_make_iv(). Identical IV while the high bits are zero. */
+void mlrs_gcm_make_iv48(const mlrs_gcm_ctx_t *ctx, uint8_t dir,
+                        uint64_t counter, uint8_t iv[MLRS_GCM_IV_LEN]);
 void mlrs_gcm_seal(const mlrs_gcm_ctx_t *ctx, const uint8_t iv[MLRS_GCM_IV_LEN],
                    const uint8_t *aad, size_t aad_len, uint8_t *data,
                    size_t data_len, uint8_t *tag, size_t tag_len);

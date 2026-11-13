@@ -522,6 +522,13 @@ void mlrs_gcm_make_iv(const mlrs_gcm_ctx_t *ctx, uint8_t dir, uint32_t counter,
   iv[11] = (uint8_t)(counter >> 24);
 }
 
+void mlrs_gcm_make_iv48(const mlrs_gcm_ctx_t *ctx, uint8_t dir,
+                        uint64_t counter, uint8_t iv[MLRS_GCM_IV_LEN]) {
+  mlrs_gcm_make_iv(ctx, dir, (uint32_t)counter, iv);
+  iv[5] = (uint8_t)(counter >> 32);
+  iv[6] = (uint8_t)(counter >> 40);
+}
+
 void mlrs_gcm_seal(const mlrs_gcm_ctx_t *ctx, const uint8_t iv[MLRS_GCM_IV_LEN],
                    const uint8_t *aad, size_t aad_len, uint8_t *data,
                    size_t data_len, uint8_t *tag, size_t tag_len) {
