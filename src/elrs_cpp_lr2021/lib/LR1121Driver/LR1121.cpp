@@ -744,7 +744,7 @@ void LR1121Driver::Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t regfreq,
   // calibration slots; the command returns to this mode when complete.
   SetMode(LR1121_MODE_FS, radioNumber);
   if (isSubGHz) {
-    CalibrateFrontEndDefaultSet(radioNumber);
+    CalibrateFrontEndSubGhzBand(regfreq, radioNumber);
   } else {
     CalibrateFrontEnd24GSet(radioNumber);
   }
@@ -1349,6 +1349,11 @@ void LR1121Driver::MarkFrontEndCalWord(
   }
 }
 
+// Sub-GHz FHSS range seeded at Begin(), reused by Config() so domains other
+// than FCC915 keep a matching CalibFE set across rate changes.
+static uint32_t siw917SubGhzCalMinHz = 0;
+static uint32_t siw917SubGhzCalMaxHz = 0;
+
 void LR1121Driver::SeedFrontEndCalibrationRange(
     uint32_t minimumFrequency, uint32_t maximumFrequency,
     SX12XX_Radio_Number_t radioNumber) {
@@ -1356,6 +1361,10 @@ void LR1121Driver::SeedFrontEndCalibrationRange(
       maximumFrequency < minimumFrequency) {
     CalibrateFrontEndDefaultSet(radioNumber, true);
     return;
+  }
+  if (maximumFrequency < LR20XX_LF_HF_CUTOFF_HZ) {
+    siw917SubGhzCalMinHz = minimumFrequency;
+    siw917SubGhzCalMaxHz = maximumFrequency;
   }
 
   const uint32_t midFrequency =
@@ -1366,6 +1375,29 @@ void LR1121Driver::SeedFrontEndCalibrationRange(
       FrontEndCalWordForFrequency(maximumFrequency),
   };
   CalibrateFrontEndWords(calWords, 3, radioNumber, true);
+}
+
+// Config() used to calibrate every sub-GHz band at FCC915's 902-928 MHz.
+// FCC915 is unchanged; another band uses the range seeded at Begin() when the
+// frequency lies in it, else a 26 MHz window around the frequency.
+bool LR1121Driver::CalibrateFrontEndSubGhzBand(
+    uint32_t regfreq, SX12XX_Radio_Number_t radioNumber) {
+  if (regfreq >= 902000000UL && regfreq <= 928000000UL) {
+    return CalibrateFrontEndDefaultSet(radioNumber);
+  }
+  uint32_t lo = regfreq > 13000000UL ? regfreq - 13000000UL : regfreq;
+  uint32_t hi = regfreq + 13000000UL;
+  if (siw917SubGhzCalMinHz != 0 && regfreq >= siw917SubGhzCalMinHz &&
+      regfreq <= siw917SubGhzCalMaxHz) {
+    lo = siw917SubGhzCalMinHz;
+    hi = siw917SubGhzCalMaxHz;
+  }
+  const uint16_t calWords[3] = {
+      FrontEndCalWordForFrequency(lo),
+      FrontEndCalWordForFrequency(lo + ((hi - lo) / 2U)),
+      FrontEndCalWordForFrequency(hi),
+  };
+  return CalibrateFrontEndWords(calWords, 3, radioNumber);
 }
 
 bool LR1121Driver::CalibrateFrontEndDefaultSet(
@@ -1579,7 +1611,7 @@ LR1121Driver::SetPaConfig(bool isSubGHz, SX12XX_Radio_Number_t radioNumber) {
     Pabuf[2] = 0x10; // HF PA unused default.
   } else {
     Pabuf[0] = 0x80; // HF PA.
-    Pabuf[1] = 0x76; // LF PA unused default.
+    Pabuf[1] = 0x67; // LF PA unused: duty 6, slices 7 (DS Rev 2.2 7.4.1)
     Pabuf[2] = 0x10; // 2445 MHz reference-design +12 dBm setting.
   }
 

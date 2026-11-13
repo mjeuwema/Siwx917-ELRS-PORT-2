@@ -380,6 +380,11 @@ static bool mlrs_is_duplicate(uint32_t counter) {
   return mlrs_recent_good_copy() && counter == g_dup_last_counter;
 }
 
+/* Frames whose counter is not newer than the last authenticated one. Their
+ * CRC is valid (a recorded genuine frame), but the IRQ must not let them move
+ * the hop index or the ARQ state; GCM would reject them later in the task. */
+static volatile uint32_t g_rx_stale = 0;
+
 static void mlrs_note_good_copy(uint32_t counter) {
   g_dup_last_counter = counter;
   g_dup_last_us = micros();
@@ -2399,6 +2404,10 @@ static bool mlrs_tx_rx_done(SX12xxDriverCommon::rx_status) {
   if (fail == 0 && mlrs_is_duplicate(copy.pkt_counter)) {
     return true; /* other radio's copy: do not re-run ARQ for the same seq */
   }
+  if (fail == 0 && estimate_recv_counter(copy.pkt_counter) < g_recv_highest) {
+    ++g_rx_stale; /* replayed or stale downlink */
+    return true;
+  }
   memcpy(&g_rx_frame, &copy, sizeof(g_rx_frame));
   if (fail != 0) {
     g_last_rx_fail = fail;
@@ -3048,6 +3057,11 @@ static bool mlrs_rx_rx_done(SX12xxDriverCommon::rx_status) {
   }
   if ((fail == 0 || fail == 4) && mlrs_is_duplicate(copy.pkt_counter)) {
     return false; /* other radio's copy: already being processed */
+  }
+  if ((fail == 0 || fail == 4) &&
+      estimate_recv_counter(copy.pkt_counter) <= g_recv_highest) {
+    ++g_rx_stale; /* replayed or stale uplink: keep the hop index */
+    return false;
   }
   memcpy(&g_tx_frame, &copy, sizeof(g_tx_frame));
   if (fail != 0 && fail != 4) {
@@ -3852,7 +3866,8 @@ extern "C" void mlrs_ota_push_elrs_bind_phrase(const char *phrase) {
   if (g_active || phrase == nullptr) {
     return;
   }
-  uint8_t payload[8];
+  /* StubbornSender keeps the pointer until the transfer completes. */
+  static uint8_t payload[8];
   payload[0] = MSP_ELRS_RXTX_CONFIG;
   payload[1] = MSP_ELRS_RXTX_SUBCMD_BIND_PHRASE;
   memcpy(payload + 2, phrase, 6);
