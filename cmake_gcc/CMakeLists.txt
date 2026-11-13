@@ -790,7 +790,9 @@ if(SIW917_ELRS_TARGET_TX AND SIW917_ELRS_USE_UPSTREAM_TX_MAIN)
         "${ELRS_UPSTREAM_DIR}/lib/tx-crsf/devTXLUA.cpp"
         "${ELRS_UPSTREAM_DIR}/lib/tx-crsf/TXModuleEndpoint.cpp"
         ${ELRS_TX_MODULE_PARAMETERS_SOURCE}
-        "${ELRS_UPSTREAM_DIR}/lib/tx-crsf/TXOTAConnector.cpp"
+        # SiW917 copy: upstream behaviour plus the queuePayload/takeQueuedPayload
+        # methods the mLRS overlay consumes (upstream lacks them -> link error).
+        "../src/elrs_cpp/lib/tx-crsf/TXOTAConnector.cpp"
         "${ELRS_UPSTREAM_DIR}/lib/tx-crsf/TXUSBConnector.cpp"
         "${ELRS_UPSTREAM_DIR}/lib/VTX/devVTX.cpp"
         "${ELRS_UPSTREAM_DIR}/lib/elrs_eeprom/elrs_eeprom.cpp"
