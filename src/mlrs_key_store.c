@@ -38,8 +38,10 @@ typedef struct {
   uint8_t key_code[MLRS_PUF_CODE_LEN];
 } mlrs_puf_record_t;
 
+#if defined(MLRS_HAVE_SI91X_PUF)
 static const uint8_t k_magic[4] = {'P', 'U', 'F', '1'};
 static int g_puf_state = 0; /* 1 started; 0 not yet (retried each call) */
+#endif
 static int g_last_unlock_failed = 0;
 
 static int nonzero(const uint8_t *p, size_t n) {
