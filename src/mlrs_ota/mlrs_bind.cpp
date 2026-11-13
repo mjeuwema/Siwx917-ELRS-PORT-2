@@ -118,12 +118,30 @@ bool mlrs_bind_apply(const char *phrase, uint8_t len) {
                                : 0;
   memcpy(firmwareOptions.uid, uid, 6);
   (void)elrs_config_set_uid(uid);
-  (void)elrs_config_set_mlrs_secret(secret);
+  /* A key provisioned over WiFi is stronger than one derived from a short
+   * phrase: keep it (the key ID covers the new UID). Otherwise derive it. */
+  uint8_t source = 0;
+  if (!(elrs_config_get_mlrs_key_source(&source) == 0 &&
+        source == MLRS_KEY_SOURCE_PROVISIONED)) {
+    (void)elrs_config_set_mlrs_secret(secret);
+    (void)elrs_config_set_mlrs_key_source(MLRS_KEY_SOURCE_PHRASE);
+  }
+  memset(secret, 0, sizeof(secret));
   (void)elrs_config_set_bind_phrase(full);
   mlrs_ota_reset_replay_window(); /* new key: clear the replay high-water mark */
   (void)elrs_config_save();
   mlrs_ota_on_bind_changed();
   printf("[mLRS] bind phrase '%s' uid=%02X%02X%02X%02X%02X%02X\n", full, uid[0],
          uid[1], uid[2], uid[3], uid[4], uid[5]);
+  return true;
+}
+
+bool mlrs_bind_phrase_secret(uint8_t out[32]) {
+  char full[ELRS_BIND_PHRASE_MAX + 1] = {};
+  if (elrs_config_get_bind_phrase(full, sizeof(full)) != 0 || full[0] == 0) {
+    return false;
+  }
+  secret_from_phrase(full, out);
+  memset(full, 0, sizeof(full));
   return true;
 }

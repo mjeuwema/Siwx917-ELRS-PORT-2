@@ -4356,6 +4356,23 @@ ProcessRFPacket(SX12xxDriverCommon::rx_status const status) {
   // current LQ period is marked as consumed.
 #if !SIW917_ELRS_LR2021_SKIP_PACKET_STATUS
   Radio.GetLastPacketStats();
+#else
+  // Per-packet status reads are skipped for timing, but the TX needs uplink
+  // RSSI/SNR (linkstats, dynamic power): without them it saw 0 dBm / 0 dB.
+  // Read at most once per SIW917_ELRS_LR2021_PACKET_STATUS_MIN_US; the HAL
+  // sends GetPacketStatus on its polled path.
+  {
+    static uint32_t lastPacketStatusUs = 0;
+    static bool havePacketStatus = false;
+    const uint32_t statusNowUs = micros();
+    if (!havePacketStatus ||
+        (uint32_t)(statusNowUs - lastPacketStatusUs) >=
+            SIW917_ELRS_LR2021_PACKET_STATUS_MIN_US) {
+      lastPacketStatusUs = statusNowUs;
+      havePacketStatus = true;
+      Radio.GetLastPacketStats();
+    }
+  }
 #endif
   getRFlinkInfo();
   const uint32_t lqPrimask = lqEnterCritical();

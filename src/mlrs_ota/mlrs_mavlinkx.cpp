@@ -362,7 +362,8 @@ static uint16_t encode_x(uint8_t *buf, const MavMsg *msg) {
   buf[pos++] = msg->sysid;
   buf[pos++] = msg->compid;
   buf[pos++] = (uint8_t)msg->msgid;
-  if (buf[2] & X_FLAG_HAS_MSGID16) {
+  /* The decoder reads bytes 1 and 2 for MSGID24; byte 1 was missing. */
+  if ((buf[2] & X_FLAG_HAS_MSGID16) || (flags_ext & X_FLAG_EXT_HAS_MSGID24)) {
     buf[pos++] = (uint8_t)(msg->msgid >> 8);
   }
   if (flags_ext & X_FLAG_EXT_HAS_MSGID24) {

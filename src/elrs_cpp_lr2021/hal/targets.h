@@ -157,6 +157,11 @@
 #ifndef SIW917_ELRS_LR2021_SKIP_PACKET_STATUS
 #define SIW917_ELRS_LR2021_SKIP_PACKET_STATUS 1
 #endif
+#ifndef SIW917_ELRS_LR2021_PACKET_STATUS_MIN_US
+// With per-packet status skipped, still refresh RSSI/SNR this often (50 Hz):
+// one GetPacketStatus per 10 packets at 500 Hz.
+#define SIW917_ELRS_LR2021_PACKET_STATUS_MIN_US 20000U
+#endif
 #ifndef SIW917_ELRS_LR2021_FAST_SET_TX
 #define SIW917_ELRS_LR2021_FAST_SET_TX 1
 #endif

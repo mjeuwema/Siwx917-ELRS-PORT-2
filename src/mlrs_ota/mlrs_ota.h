@@ -72,6 +72,21 @@ void mlrs_ota_loop(void);
 bool mlrs_ota_handle_msp(const uint8_t *data, uint8_t len);
 void mlrs_ota_on_bind_changed(void);
 void mlrs_ota_reset_replay_window(void);
+
+/* mLRS key provisioning (WiFi only; the key never goes over RF). */
+#define MLRS_KEY_LEN 32
+#define MLRS_KEY_SOURCE_NONE 0U
+#define MLRS_KEY_SOURCE_PHRASE 1U
+#define MLRS_KEY_SOURCE_PROVISIONED 2U
+#define MLRS_KEY_SOURCE_LEGACY 3U /* stored by older firmware (sent over RF) */
+#define MLRS_KEY_PEER_UNKNOWN 0U
+#define MLRS_KEY_PEER_MATCH 1U
+#define MLRS_KEY_PEER_MISMATCH 2U
+void mlrs_ota_get_key_info(uint8_t id[4], uint8_t *source, uint8_t *peer);
+/* 0 ok, -1 storage failure, -2 mLRS running (switch to ELRS first). */
+int mlrs_ota_install_key(const uint8_t key[MLRS_KEY_LEN]);
+int mlrs_ota_generate_key(uint8_t key_out[MLRS_KEY_LEN]);
+int mlrs_ota_remove_key(void);
 void mlrs_ota_push_elrs_bind_phrase(const char *phrase);
 
 #ifdef __cplusplus
