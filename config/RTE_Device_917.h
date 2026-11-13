@@ -1,27 +1,32 @@
-/* -----------------------------------------------------------------------------
- * Copyright (c) 2013-2016 ARM Ltd.
- *
- * This software is provided 'as-is', without any express or implied warranty.
- * In no event will the authors be held liable for any damages arising from
- * the use of this software. Permission is granted to anyone to use this
- * software for any purpose, including commercial applications, and to alter
- * it and redistribute it freely, subject to the following restrictions:
- *
- * 1. The origin of this software must not be misrepresented; you must not
- *    claim that you wrote the original software. If you use this software in
- *    a product, an acknowledgement in the product documentation would be
- *    appreciated but is not required.
- *
- * 2. Altered source versions must be plainly marked as such, and must not be
- *    misrepresented as being the original software.
- *
- * 3. This notice may not be removed or altered from any source distribution.
- *
- * $Date:        1. October 2024
- * $Revision:    V2.4.4
- *
- * Project:      RTE Device Configuration for SiWx917Y Module BRD2708A Explorer Kit
- * -------------------------------------------------------------------------- */
+/******************************************************************************
+* @file RTE_Device_917.h
+* @brief RTE Device Configuration for SiWx917Y Module BRD2708A Explorer Kit
+*******************************************************************************
+* # License
+* <b>Copyright 2026 Silicon Laboratories Inc. www.silabs.com</b>
+*******************************************************************************
+*
+* SPDX-License-Identifier: Zlib
+*
+* The licensor of this software is Silicon Laboratories Inc.
+*
+* This software is provided 'as-is', without any express or implied
+* warranty. In no event will the authors be held liable for any damages
+* arising from the use of this software.
+*
+* Permission is granted to anyone to use this software for any purpose,
+* including commercial applications, and to alter it and redistribute it
+* freely, subject to the following restrictions:
+*
+* 1. The origin of this software must not be misrepresented; you must not
+*    claim that you wrote the original software. If you use this software
+*    in a product, an acknowledgment in the product documentation would be
+*    appreciated but is not required.
+* 2. Altered source versions must be plainly marked as such, and must not be
+*    misrepresented as being the original software.
+* 3. This notice may not be removed or altered from any source distribution.
+*
+******************************************************************************/
 
 //-------- <<< Use Configuration Wizard in Context Menu >>> --------------------
 
@@ -70,11 +75,9 @@
 
 #define RTE_USART0 1
 
-#define RTE_USART0_CLK_SRC      USART_ULPREFCLK
 #define RTE_USART0_CLK_DIV_FACT 1
 #define RTE_USART0_FRAC_DIV_SEL USART_FRACTIONAL_DIVIDER
 
-#define RTE_USART_MODE            0 //!Usart mode macros
 #define RTE_CONTINUOUS_CLOCK_MODE 0
 
 #define RTE_USART0_LOOPBACK   0
@@ -585,7 +588,6 @@
 // <i> Configuration settings for Driver_UART1 in component ::CMSIS Driver:USART
 #define RTE_UART1 1
 
-#define RTE_UART1_CLK_SRC      USART_ULPREFCLK
 #define RTE_UART1_CLK_DIV_FACT 1
 #define RTE_UART1_FRAC_DIV_SEL USART_FRACTIONAL_DIVIDER
 
@@ -727,23 +729,6 @@
 #define RTE_UART1_RX_PAD 32
 #endif
 //Pintool data
-#endif
-
-#if defined(SIW917_ELRS_TARGET_TX) && defined(SIW917_ELRS_CRSF_HANDSET_SINGLEWIRE)
-/*
- * Legacy direct single-wire SiW UART mode. The current handset-module adapter
- * topology keeps SiW UART1 as normal TX/RX pins and lets the external
- * inverter/tri-state board combine the radio-side DATA line, so this override
- * is disabled unless a build explicitly opts back into direct single-wire mode.
- */
-#undef RTE_UART1_RX_PORT
-#undef RTE_UART1_RX_PIN
-#undef RTE_UART1_RX_MUX
-#undef RTE_UART1_RX_PAD
-#define RTE_UART1_RX_PORT RTE_UART1_TX_PORT
-#define RTE_UART1_RX_PIN  RTE_UART1_TX_PIN
-#define RTE_UART1_RX_MUX  RTE_UART1_TX_MUX
-#define RTE_UART1_RX_PAD  RTE_UART1_TX_PAD
 #endif
 
 //     <o> UART1_CTS <0=>P0_11 <1=>P0_28 <2=>P0_51 <3=>P0_65 <4=>P0_71 <5=>P0_73 <6=>P0_32
@@ -894,7 +879,6 @@
 // <i> Configuration settings for Driver_ULP_UART in component ::CMSIS Driver:USART
 #define RTE_ULP_UART 1
 
-#define RTE_ULP_UART_CLK_SRC      ULP_UART_REF_CLK
 #define RTE_ULP_UART_CLK_DIV_FACT 0
 #define RTE_ULP_UART_FRAC_SEL     USART_FRACTIONAL_DIVIDER
 
@@ -1134,6 +1118,52 @@
 
 //   </e>
 
+// <e> MCU_CLK_OUT (MCU Clock Output) [MCU_CLK_OUT]
+// <i> Configuration settings for MCU_CLK_OUT in clock manager
+#define RTE_MCU_CLK_OUT 1
+
+// <o> MCU_CLK_OUT_PIN <0=>GPIO_11 <1=>GPIO_12 <2=>GPIO_15
+#ifndef MCU_CLK_OUT_GPIO_LOC
+#define RTE_MCU_CLK_OUT_PORT_ID 0
+#if (RTE_MCU_CLK_OUT_PORT_ID == 0)
+#define RTE_MCU_CLK_OUT_PORT HP
+#define RTE_MCU_CLK_OUT_PIN  11
+#define RTE_MCU_CLK_OUT_MODE EGPIO_PIN_MUX_MODE12
+#define RTE_MCU_CLK_OUT_PAD  6
+#elif (RTE_MCU_CLK_OUT_PORT_ID == 1)
+#define RTE_MCU_CLK_OUT_PORT HP
+#define RTE_MCU_CLK_OUT_PIN  12
+#define RTE_MCU_CLK_OUT_MODE EGPIO_PIN_MUX_MODE8
+#define RTE_MCU_CLK_OUT_PAD  7
+#elif (RTE_MCU_CLK_OUT_PORT_ID == 2)
+#define RTE_MCU_CLK_OUT_PORT HP
+#define RTE_MCU_CLK_OUT_PIN  15
+#define RTE_MCU_CLK_OUT_MODE EGPIO_PIN_MUX_MODE8
+#define RTE_MCU_CLK_OUT_PAD  8
+#else
+#error "Invalid MCU_CLK_OUT_PIN Pin Configuration!"
+#endif
+#else
+//Pintool data
+#define RTE_MCU_CLK_OUT_PORT HP
+#define RTE_MCU_CLK_OUT_PIN  MCU_CLK_OUT_GPIO_PIN
+#if (MCU_CLK_OUT_GPIO_LOC == 0)
+#define RTE_MCU_CLK_OUT_PAD  6
+#define RTE_MCU_CLK_OUT_MODE EGPIO_PIN_MUX_MODE12
+#endif
+#if (MCU_CLK_OUT_GPIO_LOC == 1)
+#define RTE_MCU_CLK_OUT_PAD  7
+#define RTE_MCU_CLK_OUT_MODE EGPIO_PIN_MUX_MODE8
+#endif
+#if (MCU_CLK_OUT_GPIO_LOC == 2)
+#define RTE_MCU_CLK_OUT_PAD  8
+#define RTE_MCU_CLK_OUT_MODE EGPIO_PIN_MUX_MODE8
+#endif
+//Pintool data
+#endif
+
+//   </e>
+
 // <e> SSI_MASTER (Serial Peripheral Interface 1) [Driver_SSI_MASTER]
 // <i> Configuration settings for Driver_SSI_MASTER in component ::CMSIS Driver:SPI
 #define RTE_SSI_MASTER 1
@@ -1358,9 +1388,9 @@
 #endif
 
 #define M4_SSI_CS0 1
-#define M4_SSI_CS1 1
-#define M4_SSI_CS2 1
-#define M4_SSI_CS3 1
+#define M4_SSI_CS1 0
+#define M4_SSI_CS2 0
+#define M4_SSI_CS3 0
 
 // <o> SSI_MASTER_CS Pin <0=>GPIO_9 <1=>GPIO_28 <2=>GPIO_53 <3=>GPIO_10 <4=>GPIO_15 <5=>GPIO_50 <6=>GPIO_51
 #ifndef SSI_MASTER_CS0_LOC
@@ -1389,7 +1419,7 @@
 #endif
 #else
 //Pintool data
-#define RTE_SSI_MASTER_CS0      M4_SSI_CS0
+#define RTE_SSI_MASTER_CS0      1
 #define RTE_SSI_MASTER_CS0_PORT HP
 #define RTE_SSI_MASTER_CS0_PIN  SSI_MASTER_CS0__PIN
 #define RTE_SSI_MASTER_CS0_MODE EGPIO_PIN_MUX_MODE3
@@ -1409,18 +1439,21 @@
 #ifndef SSI_MASTER_CS1_LOC
 #define RTE_SSI_MASTER_CS1_PORT_ID 0
 #if (RTE_SSI_MASTER_CS1_PORT_ID == 0)
+#define RTE_SSI_MASTER_CS1      M4_SSI_CS1
 #define RTE_SSI_MASTER_CS1_PORT HP
 #define RTE_SSI_MASTER_CS1_PIN  10
 #else
 #error "Invalid SSI_MASTER_CS1 Pin Configuration!"
 #endif
 #else
-#define RTE_SSI_MASTER_CS1_PORT HP
-#define RTE_SSI_MASTER_CS1_PIN  SSI_MASTER_CS1__PIN
-#endif
-#define RTE_SSI_MASTER_CS1        M4_SSI_CS1
+//Pintool data
+#define RTE_SSI_MASTER_CS1_PORT   HP
+#define RTE_SSI_MASTER_CS1_PIN    SSI_MASTER_CS1__PIN
+#define RTE_SSI_MASTER_CS1        1
 #define RTE_SSI_MASTER_CS1_MODE   EGPIO_PIN_MUX_MODE3
 #define RTE_SSI_MASTER_CS1_PADSEL 5
+//Pintool data
+#endif
 
 //CS2
 #ifndef SSI_MASTER_CS2_LOC
@@ -1442,7 +1475,7 @@
 #endif
 #else
 //Pintool data
-#define RTE_SSI_MASTER_CS2      M4_SSI_CS2
+#define RTE_SSI_MASTER_CS2      1
 #define RTE_SSI_MASTER_CS2_PORT HP
 #define RTE_SSI_MASTER_CS2_PIN  SSI_MASTER_CS2__PIN
 #define RTE_SSI_MASTER_CS2_MODE EGPIO_PIN_MUX_MODE3
@@ -1459,29 +1492,28 @@
 #ifndef SSI_MASTER_CS3_LOC
 #define RTE_SSI_MASTER_CS3_PORT_ID 0
 #if (RTE_SSI_MASTER_CS3_PORT_ID == 0)
+#define RTE_SSI_MASTER_CS3      M4_SSI_CS3
 #define RTE_SSI_MASTER_CS3_PORT HP
 #define RTE_SSI_MASTER_CS3_PIN  51
 #else
 #error "Invalid SSI_MASTER_CS3 Pin Configuration!"
 #endif
 #else
-#define RTE_SSI_MASTER_CS3_PORT HP
-#define RTE_SSI_MASTER_CS3_PIN  SSI_MASTER_CS3__PIN
-#endif
-#define RTE_SSI_MASTER_CS3        M4_SSI_CS3
+//Pintool data
+#define RTE_SSI_MASTER_CS3_PORT   HP
+#define RTE_SSI_MASTER_CS3_PIN    SSI_MASTER_CS3__PIN
+#define RTE_SSI_MASTER_CS3        1
 #define RTE_SSI_MASTER_CS3_MODE   EGPIO_PIN_MUX_MODE3
 #define RTE_SSI_MASTER_CS3_PADSEL 15
+//Pintool data
+#endif
 
-//   <e> DMA Rx
-//     <o3> Channel <28=>28
+//     <o> RTE_SSI_MASTER_UDMA_RX_CH Channel <28=>28
 //     <i>  Selects DMA Channel (only Channel 28 can be used)
-//   </e>
 #define RTE_SSI_MASTER_UDMA_RX_CH 28
 
-//   <e> DMA Tx
-//     <o3> Channel <29=>29
+//     <o> RTE_SSI_MASTER_UDMA_TX_CH Channel <29=>29
 //     <i>  Selects DMA Channel (only Channel 29 can be used)
-//   </e>
 #define RTE_SSI_MASTER_UDMA_TX_CH 29
 // </e>
 
@@ -1711,17 +1743,13 @@
 //Pintool data
 #endif
 
-//   <e> DMA Rx
-//     <o3> Channel <22=>22
+//     <o> RTE_SSI_SLAVE_UDMA_RX_CH Channel <22=>22
 //     <i>  Selects DMA Channel (only Channel 22 can be used)
-//   </e>
 #define RTE_SSI_SLAVE_UDMA_RX_CH         22
 #define RTE_SSI_SLAVE_DMA_RX_LEN_PER_DES 1024
 
-//   <e> DMA Tx
-//     <o3> Channel <23=>23
+//     <o> RTE_SSI_SLAVE_UDMA_TX_CH Channel <23=>23
 //     <i>  Selects DMA Channel (only Channel 23 can be used)
-//   </e>
 #define RTE_SSI_SLAVE_UDMA_TX_CH         23
 #define RTE_SSI_SLAVE_DMA_TX_LEN_PER_DES 1024
 
@@ -1731,7 +1759,6 @@
 // <i> Configuration settings for Driver_SSI_ULP_MASTER in component ::CMSIS Driver:SPI
 #define RTE_SSI_ULP_MASTER 1
 
-// <e> Enable multiple CSN lines
 #define ULP_SSI_CS0 1
 #define ULP_SSI_CS1 0
 #define ULP_SSI_CS2 0
@@ -2062,21 +2089,18 @@
 #endif
 #define RTE_SSI_ULP_MASTER_CS2_MODE 1
 
-//   <e> DMA Rx
-//     <o3> Channel <2=>2
+//     <o> RTE_SSI_ULP_MASTER_UDMA_RX_CH Channel <2=>2
 //     <i>  Selects DMA Channel (only Channel 2 can be used)
-//   </e>
 #define RTE_SSI_ULP_MASTER_UDMA_RX_CH         2
 #define RTE_SSI_ULP_MASTER_DMA_RX_LEN_PER_DES 96
 
-//   <e> DMA Tx
-//     <o3> Channel <3=>3
+//     <o> RTE_SSI_ULP_MASTER_UDMA_TX_CH Channel <3=>3
 //     <i>  Selects DMA Channel (only Channel 3 can be used)
-//   </e>
 #define RTE_SSI_ULP_MASTER_UDMA_TX_CH         3
 #define RTE_SSI_ULP_MASTER_DMA_TX_LEN_PER_DES 96
 
 // </e>
+
 /*===================================================================
                             UDMA Defines
 ====================================================================*/
@@ -3354,10 +3378,8 @@
 //Pintool data
 #endif
 
-//   <e> GSPI_MASTER_CS0
-//   <o>  <0=>P0_9 <1=>P0_28 <2=>P0_49 <3=>P0_53
+//   <o> GSPI_MASTER_CS0 Pin <0=>P0_9 <1=>P0_28 <2=>P0_49 <3=>P0_53
 //   <i> CS0 of GSPI0
-//   </e>
 #ifndef GSPI_MASTER_CS0_LOC
 #define RTE_GSPI_MASTER_CS0_PORT_ID 1
 
@@ -3409,10 +3431,8 @@
 //Pintool data
 #endif
 
-//   <e> GSPI_MASTER_CS1
-//   <o>  <0=>P0_10 <1=>P0_29 <2=>P0_50 <3=>P0_54
+//   <o> GSPI_MASTER_CS1 Pin <0=>P0_10 <1=>P0_29 <2=>P0_50 <3=>P0_54
 //   <i> CS1 of GSPI0
-//   </e>
 #ifndef GSPI_MASTER_CS1_LOC
 #define RTE_GSPI_MASTER_CS1_PORT_ID 1
 #if (RTE_GSPI_MASTER_CS1_PORT_ID == 0)
@@ -3463,10 +3483,8 @@
 //Pintool data
 #endif
 
-//   <e> GSPI_MASTER_CS2
-//   <o>  <0=>P0_15 <1=>P0_30 <2=>P0_51 <3=>P0_55
+//   <o> GSPI_MASTER_CS2 Pin <0=>P0_15 <1=>P0_30 <2=>P0_51 <3=>P0_55
 //   <i> CS2 of GSPI0
-//   </e>
 #ifndef GSPI_MASTER_CS2_LOC
 #define RTE_GSPI_MASTER_CS2_PORT_ID 1
 #if (RTE_GSPI_MASTER_CS2_PORT_ID == 0)
@@ -3654,17 +3672,6 @@
 // </e>(Generic SPI master)[Driver_GSPI_MASTER]
 
 // <o>(State Configurable Timer) Interface
-// ELRS Timer Configuration:
-//   Clock Source: CT_SOCPLLCLK (SOC PLL, crystal-derived)
-//   - CT uses PLL clock in range 40-160 MHz (per Timer guide)
-//   - Stable at boot (unlike INTF_PLL which may not be ready)
-//   - Crystal-accurate timing matches RF synthesizer stability
-//   Divider: 63 (maximum for 6-bit field)
-//   - With 160MHz PLL: CT clock = 160MHz / (2*63) = 1.27 MHz
-//   - With 40MHz PLL: CT clock = 40MHz / (2*63) = 0.32 MHz  
-//   - 16-bit max at 1.27MHz: ~51ms (safe for ELRS 20ms)
-//   - Use SDK's sl_si91x_config_timer_get_match_value() for accurate conversion
-// Citation: SiWx917 Timer Guide, RM Section 6.13.18.11 CLK_CONFIG_REG5
 #define SCT_CLOCK_SOURCE   CT_SOCPLLCLK
 #define SCT_CLOCK_DIV_FACT 63
 
@@ -4794,7 +4801,7 @@
 
 //QEI_IDX <0=>GPIO_8 <1=>GPIO_25 <2=>GPIO_46 <3=>GPIO_31 <4=>GPIO_52 <5=>GPIO_68 <6=>GPIO_64 <7=>GPIO_72
 #ifndef QEI_IDX_LOC
-#define RTE_QEI_IDX_PORT_ID 3
+#define RTE_QEI_IDX_PORT_ID 1
 
 #if (RTE_QEI_IDX_PORT_ID == 0)
 #define RTE_QEI_IDX_PORT HP
@@ -4888,9 +4895,9 @@
 //QEI_PHA <0=>GPIO_9 <1=>GPIO_26 <2=>GPIO_47 <3=>GPIO_32 <4=>GPIO_53 <5=>GPIO_69 <6=>GPIO_65 <7=>GPIO_73
 #ifndef QEI_PHA_LOC
 #ifdef SLI_SI91X_MCU_CONFIG_RADIO_BOARD_BASE_VER
-#define RTE_QEI_PHA_PORT_ID 3
+#define RTE_QEI_PHA_PORT_ID 1
 #else
-#define RTE_QEI_PHA_PORT_ID 5
+#define RTE_QEI_PHA_PORT_ID 1
 #endif
 
 #if (RTE_QEI_PHA_PORT_ID == 0)
@@ -4985,9 +4992,9 @@
 //QEI_PHB <0=>GPIO_10 <1=>GPIO_27 <1=>GPIO_48 <1=>GPIO_33 <1=>GPIO_56 <1=>GPIO_70 <7=>GPIO_74
 #ifndef QEI_PHB_LOC
 #ifdef SLI_SI91X_MCU_CONFIG_RADIO_BOARD_BASE_VER
-#define RTE_QEI_PHB_PORT_ID 5
+#define RTE_QEI_PHB_PORT_ID 1
 #else
-#define RTE_QEI_PHB_PORT_ID 4
+#define RTE_QEI_PHB_PORT_ID 1
 #endif
 
 #if (RTE_QEI_PHB_PORT_ID == 0)
@@ -5615,6 +5622,61 @@
 #define RTE_GPIO_57_PAD  21
 #define RTE_GPIO_57_PIN  57
 #define RTE_GPIO_57_MODE 0
+
+#define RTE_HP_GPIO_64_PORT HP
+#define RTE_HP_GPIO_64_PAD  22
+#define RTE_HP_GPIO_64_PIN  64
+#define RTE_HP_GPIO_64_MODE 0
+
+#define RTE_HP_GPIO_65_PORT HP
+#define RTE_HP_GPIO_65_PAD  23
+#define RTE_HP_GPIO_65_PIN  65
+#define RTE_HP_GPIO_65_MODE 0
+
+#define RTE_HP_GPIO_66_PORT HP
+#define RTE_HP_GPIO_66_PAD  24
+#define RTE_HP_GPIO_66_PIN  66
+#define RTE_HP_GPIO_66_MODE 0
+
+#define RTE_HP_GPIO_68_PORT HP
+#define RTE_HP_GPIO_68_PAD  26
+#define RTE_HP_GPIO_68_PIN  68
+#define RTE_HP_GPIO_68_MODE 0
+
+#define RTE_HP_GPIO_69_PORT HP
+#define RTE_HP_GPIO_69_PAD  27
+#define RTE_HP_GPIO_69_PIN  69
+#define RTE_HP_GPIO_69_MODE 0
+
+#define RTE_HP_GPIO_70_PORT HP
+#define RTE_HP_GPIO_70_PAD  28
+#define RTE_HP_GPIO_70_PIN  70
+#define RTE_HP_GPIO_70_MODE 0
+
+#define RTE_HP_GPIO_71_PORT HP
+#define RTE_HP_GPIO_71_PAD  29
+#define RTE_HP_GPIO_71_PIN  71
+#define RTE_HP_GPIO_71_MODE 0
+
+#define RTE_HP_GPIO_72_PORT HP
+#define RTE_HP_GPIO_72_PAD  30
+#define RTE_HP_GPIO_72_PIN  72
+#define RTE_HP_GPIO_72_MODE 0
+
+#define RTE_HP_GPIO_73_PORT HP
+#define RTE_HP_GPIO_73_PAD  31
+#define RTE_HP_GPIO_73_PIN  73
+#define RTE_HP_GPIO_73_MODE 0
+
+#define RTE_HP_GPIO_74_PORT HP
+#define RTE_HP_GPIO_74_PAD  32
+#define RTE_HP_GPIO_74_PIN  74
+#define RTE_HP_GPIO_74_MODE 0
+
+#define RTE_HP_GPIO_75_PORT HP
+#define RTE_HP_GPIO_75_PAD  33
+#define RTE_HP_GPIO_75_PIN  75
+#define RTE_HP_GPIO_75_MODE 0
 
 #ifdef SLI_SI91X_MCU_CONFIG_RADIO_BOARD_BASE_VER
 #define RTE_ULP_GPIO_0_PORT_ID 1

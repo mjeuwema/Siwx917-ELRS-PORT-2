@@ -45,7 +45,6 @@ extern "C" {
 //  <i> Enable: Peripheral configuration is taken straight from the configuration set in the universal configuration (UC).
 //  <i> Disable: If the application demands it to be modified during runtime, use the sl_si91x_gspi_set_configuration API to modify the peripheral configuration.
 //  <i> Default: 1
-//  NOTE: Set to 0 to allow LR1121 driver to configure GSPI for software CS control
 #define GSPI_UC 0
 
 // <o SL_GSPI_CLOCK_MODE> Mode
@@ -54,9 +53,9 @@ extern "C" {
 // <i> Selection of the GSPI Mode.
 #define SL_GSPI_CLOCK_MODE SL_GSPI_MODE_0
 
-// <o SL_GSPI_BITRATE> Bit Rate (Bits/Second) <1-116000000>
+// <o SL_GSPI_BITRATE> Bit Rate (Bits/Second) <2000-116000000>
 // <i> Default: 10000000
-#define SL_GSPI_BITRATE 1000000  /* 1 MHz */
+#define SL_GSPI_BITRATE 1000000
 
 // <o SL_GSPI_BIT_WIDTH> Data Width <1-16>
 // <i> Default: 8
@@ -79,7 +78,7 @@ extern "C" {
 sl_gspi_control_config_t gspi_configuration = {
   .bit_width         = SL_GSPI_BIT_WIDTH,
   .clock_mode        = SL_GSPI_CLOCK_MODE,
-  .slave_select_mode = SL_GSPI_MASTER_HW_OUTPUT,  /* SDK default - we do manual CS separately */
+  .slave_select_mode = SL_GSPI_MASTER_HW_OUTPUT,
   .bitrate           = SL_GSPI_BITRATE,
   .swap_read         = SL_GSPI_SWAP_READ_DATA,
   .swap_write        = SL_GSPI_SWAP_WRITE_DATA,

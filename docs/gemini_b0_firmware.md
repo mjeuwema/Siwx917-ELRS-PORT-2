@@ -278,3 +278,63 @@ Host test: `tests/mlrs_gcm_hw/run.cmd` builds the real file against a fake
 driver that behaves like 3.5.2, decrypt without tag, decrypt 16 bytes long,
 decrypt error, no hardware, and wrong ciphertext; MSVC `/RTCs` reports stack
 overruns. The previous code fails it (frames rejected; overrun detected).
+
+## WiSeConnect 4.1.2 upgrade (2026-11-13, branches `gemini-b0/rx-wsdk-4.1.2`, `gemini-b0/tx-wsdk-4.1.2`)
+
+These branches build with WiSeConnect 4.1.2, Simplicity SDK 2026.6.2 and
+GCC 14.2.rel1 (installed with `slt`; the project was upgraded and regenerated
+with `slc` 6.0.25). The 3.5.2 branches `gemini-b0/rx` and `gemini-b0/tx` are
+unchanged. All five presets build; nothing here has run on hardware yet.
+
+**Flash the matching NWP firmware first:**
+`connectivity_firmware/standard/SiWG917-B.2.16.5.2.0.10.rps` from the 4.1.2
+package (3.5.2 used 2.14.5.2.0.7). SDK and NWP firmware must come from the
+same package, and 4 MB parts need the NWP image before the M4 image.
+
+What changed, and why:
+
+- **PUF removed by the SDK.** 4.1.2 ships no PUF driver (no `sl_si91x_puf_*`
+  functions, no `SLI_COMMON_REQ_PUF_*` request IDs). Neither the 3.5.2->4.0.0
+  nor the 4.1.1->4.1.2 migration guide mentions it. These builds therefore
+  keep the mLRS key in flash in clear, and `/mlrs-key` says so. A key stored
+  as a PUF key code by the 3.5.2 firmware shows as unreadable, and mLRS stays
+  off (no silent weak key) until the key is installed again at `/mlrs-key`.
+- **RAM hot path.** The 4.1.2 linker script has no `.ramfunc` input section
+  (3.5.2 put it in `.data`). `SIW917_ELRS_RAMFUNC_ATTR` now uses
+  `text_application_ram`, which `startup_si91x.c` copies to RAM
+  (`SLI_CODE_CLASSIFICATION_GCC_USE_USED` is set). Checked with `nm`: every
+  function that ran from RAM on 3.5.2 still does. RAM use is about 21 KB
+  higher because 4.1.2 also runs its own time-critical driver code from RAM.
+- **config/ values.** The upgrade reset project values to the new templates.
+  They were put back by a three-way merge (old template, old file, new file):
+  AP SSID, password and IP; USART0 DMA and port IDs (CRSF); UART1 DMA (TX);
+  SCT clock; config-timer and GSPI `*_UC` flags. New template changes kept:
+  SSI CS1-3 off, QEI pins, the FreeRTOS config (heap stays 51200 unless
+  `SL_SI91X_FREERTOS_HEAP_4_REDIRECT`). The template dropped
+  `RTE_*_CLK_SRC`/`RTE_USART_MODE`; nothing in 4.1.2 or `src/` uses them.
+- **`config/pin_config.h`** is rebuilt from the `.pintool` on every
+  `slc generate`, which drops the hand-added USART0/GSPI/SCT routes. It is
+  restored from 3.5.2; after any future generation run
+  `git checkout -- config/pin_config.h`.
+- **CMake.** New WiSeConnect path; a missing crypto driver now stops the
+  configure step instead of silently falling back to software AES.
+  `crsf_serial.c`, `dio1_hp_gpio_test.c`, `lr1121_rx_test.c` and
+  `lr1121_tcxo_test.c` are added in `CMakeLists.txt`: they had been
+  hand-added to the generated `wifi_gspi_merged.cmake`, which slc rewrites.
+  `toolchain.cmake` points at GCC 14.2.
+- **Source fixes.** `wifi_http_test.c` includes `si91x_device.h` instead of
+  `core_cm4.h` (the SDK headers no longer pull the device header in first).
+  The AP client callbacks use `sl_wifi_set_callback_v2` (the v1 call is
+  deprecated) and ignore failure events, which used to be counted as clients.
+  `mlrs_key_store.c` compiles without PUF.
+- **PSRAM.** The `brd2708a` board component now selects `external_psram_8mb`
+  (the dev kit has 8 MB PSRAM). It only adds template values; no section is
+  placed in PSRAM (checked with `objdump`).
+- `slc` now also writes `AGENTS.md`, `autogen/AGENTS-SLAB.md` and
+  `cmake_gcc/autogen_toolchain.cmake`; they are ignored. `cmake_iar/` was not
+  regenerated.
+
+To check on the first board with this firmware: boot and the NWP version,
+WiFi AP and the web UI, BLE, the `AES-GCM backend=` boot line (seal and open
+should both say hardware), radio timing (new compiler and linker layout), and
+CRSF on USART0/UART1.

@@ -166,7 +166,10 @@
 
 #ifndef SIW917_ELRS_RAMFUNC_ATTR
 #if SIW917_ELRS_RAM_HOTPATH_CODE
-#define SIW917_ELRS_RAMFUNC_ATTR __attribute__((section(".ramfunc")))
+/* WiSeConnect 4.x: the generated linker script has no .ramfunc input section
+ * (3.x placed it in .data). "text_application_ram" goes into text_ram, which
+ * startup_si91x.c copies to RAM (SLI_CODE_CLASSIFICATION_GCC_USE_USED). */
+#define SIW917_ELRS_RAMFUNC_ATTR __attribute__((section("text_application_ram")))
 #else
 #define SIW917_ELRS_RAMFUNC_ATTR
 #endif

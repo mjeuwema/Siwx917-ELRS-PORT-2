@@ -38,7 +38,7 @@
  * Citation: siw917x-family-rm.pdf Section 7.3.5 "Reset request from host or processor"
  * - "Cortex M4 can request for reset on SYSRESETREQ"
  */
-#include "core_cm4.h"
+#include "si91x_device.h" /* device header: sets __FPU_PRESENT and IRQn_Type, then includes core_cm4.h */
 
 /* Watchdog Timer for Full Device Reset
  * 
@@ -2700,12 +2700,18 @@ static sl_http_server_handler_t http_handlers[] = {
  * WiFi Event Callbacks
  ******************************************************************************/
 
-static sl_status_t ap_client_connected(sl_wifi_event_t event, void *data,
+/* sl_wifi_set_callback_v2 form (the v1 form is deprecated in WiSeConnect 4).
+ * A failure event carries no MAC; do not count it as a client. */
+static sl_status_t ap_client_connected(sl_wifi_event_t event,
+                                       sl_status_t status_code, void *data,
                                        uint32_t data_length, void *arg)
 {
-  (void)event;
+  (void)status_code;
   (void)data_length;
   (void)arg;
+  if (SL_WIFI_CHECK_IF_EVENT_FAILED(event) || data == NULL) {
+    return SL_STATUS_OK;
+  }
 
   client_count++;
   DEBUGOUT("[WiFi] Client connected! (Total: %lu) MAC: ", client_count);
@@ -2715,12 +2721,16 @@ static sl_status_t ap_client_connected(sl_wifi_event_t event, void *data,
   return SL_STATUS_OK;
 }
 
-static sl_status_t ap_client_disconnected(sl_wifi_event_t event, void *data,
+static sl_status_t ap_client_disconnected(sl_wifi_event_t event,
+                                          sl_status_t status_code, void *data,
                                           uint32_t data_length, void *arg)
 {
-  (void)event;
+  (void)status_code;
   (void)data_length;
   (void)arg;
+  if (SL_WIFI_CHECK_IF_EVENT_FAILED(event) || data == NULL) {
+    return SL_STATUS_OK;
+  }
 
   if (client_count > 0) {
     client_count--;
@@ -3460,8 +3470,8 @@ int wifi_http_test_start(void)
   /* Step 3: Register WiFi Event Callbacks */
   DEBUGOUT("[3/5] Registering WiFi callbacks...\n");
 
-  sl_wifi_set_callback(SL_WIFI_CLIENT_CONNECTED_EVENTS, ap_client_connected, NULL);
-  sl_wifi_set_callback(SL_WIFI_CLIENT_DISCONNECTED_EVENTS, ap_client_disconnected, NULL);
+  sl_wifi_set_callback_v2(SL_WIFI_CLIENT_CONNECTED_EVENTS, ap_client_connected, NULL);
+  sl_wifi_set_callback_v2(SL_WIFI_CLIENT_DISCONNECTED_EVENTS, ap_client_disconnected, NULL);
   DEBUGOUT("      Callbacks registered.\n");
 
   /* Step 4: Bring Up WiFi AP */

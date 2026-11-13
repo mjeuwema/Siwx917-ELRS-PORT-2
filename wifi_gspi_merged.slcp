@@ -6,103 +6,525 @@ description: |
 category: Example|Wi-Fi
 filter:
 - name: Project Difficulty
-  value: [Advanced]
+  value:
+  - Advanced
 - name: Wireless Technology
-  value: [Wi-Fi]
+  value:
+  - Wi-Fi
 package: wifi
 quality: production
 readme:
-- {path: readme.md}
+- path: readme.md
 source:
-- {path: app.c}
-- {path: src/gspi_example.c}
-- {path: src/lr1121_driver.c}
-- {path: src/lr1121_standalone_test.c}
-- {path: src/lr1121_dio1_test.c}
-- {path: src/lr1121_hw_test.c}
-- {path: src/wifi_http_test.c}
-- {path: src/external_tcxo_test.c}
-- {path: src/tcxo_diagnostic.c}
-- {path: src/busy_monitor_test.c}
-- {path: src/lr1121_elrs_init.c}
-- {path: src/elrs_config.c}
-- {path: src/status_led.c}
-- {path: src/bind_button.c}
-- {path: src/md5.c}
+- path: app.c
+- path: src/gspi_example.c
+- path: src/lr1121_driver.c
+- path: src/lr1121_standalone_test.c
+- path: src/lr1121_dio1_test.c
+- path: src/lr1121_hw_test.c
+- path: src/wifi_http_test.c
+- path: src/external_tcxo_test.c
+- path: src/tcxo_diagnostic.c
+- path: src/busy_monitor_test.c
+- path: src/lr1121_elrs_init.c
+- path: src/elrs_config.c
+- path: src/status_led.c
+- path: src/bind_button.c
+- path: src/md5.c
 include:
 - path: .
   file_list:
-  - {path: app.h}
+  - path: app.h
 - path: src
   file_list:
-  - {path: gspi_example.h}
-  - {path: lr1121_driver.h}
-  - {path: lr1121_standalone_test.h}
-  - {path: lr1121_dio1_test.h}
-  - {path: lr1121_hw_test.h}
-  - {path: wifi_http_test.h}
-  - {path: external_tcxo_test.h}
-  - {path: tcxo_diagnostic.h}
-  - {path: busy_monitor_test.h}
-  - {path: lr1121_elrs_init.h}
+  - path: gspi_example.h
+  - path: lr1121_driver.h
+  - path: lr1121_standalone_test.h
+  - path: lr1121_dio1_test.h
+  - path: lr1121_hw_test.h
+  - path: wifi_http_test.h
+  - path: external_tcxo_test.h
+  - path: tcxo_diagnostic.h
+  - path: busy_monitor_test.h
+  - path: lr1121_elrs_init.h
 - path: src/elrs_protocol
   file_list:
-  - {path: elrs_platform.h}
-  - {path: crc.h}
-  - {path: random.h}
-  - {path: fhss.h}
-  - {path: crsf_protocol.h}
-  - {path: telemetry_protocol.h}
-  - {path: ota.h}
-  - {path: elrs_globals.h}
-  - {path: elrs_protocol.h}
-  - {path: lr1121_hal.h}
-  - {path: elrs_rx.h}
-  - {path: hw_timer.h}
-  - {path: pfd.h}
-  - {path: lq_calc.h}
-  - {path: lpf.h}
-  - {path: elrs_main.h}
-  - {path: crsf.h}
-  - {path: md5.h}
-sdk: {vendor: null, id: simplicity_sdk, version: 2025.6.2}
+  - path: elrs_platform.h
+  - path: crc.h
+  - path: random.h
+  - path: fhss.h
+  - path: crsf_protocol.h
+  - path: telemetry_protocol.h
+  - path: ota.h
+  - path: elrs_globals.h
+  - path: elrs_protocol.h
+  - path: lr1121_hal.h
+  - path: elrs_rx.h
+  - path: hw_timer.h
+  - path: pfd.h
+  - path: lq_calc.h
+  - path: lpf.h
+  - path: elrs_main.h
+  - path: crsf.h
+  - path: md5.h
+sdk:
+  vendor: silabs
+  id: simplicity_sdk
+  version: 2026.6.2
 toolchain_settings:
-- {value: -Wall -Werror, option: gcc_compiler_option}
+- value: -Wall -Werror
+  option: gcc_compiler_option
 component:
-- {from: wiseconnect3_sdk, id: SIWG917Y111MGABA}
-- {from: wiseconnect3_sdk, id: basic_network_config_manager}
-- {from: wiseconnect3_sdk, id: brd2708a}
-- {from: wiseconnect3_sdk, id: si91x_mem_config_3}
-- {from: wiseconnect3_sdk, id: sl_config_timer}
-- {from: wiseconnect3_sdk, id: sl_gpio}
-- {from: wiseconnect3_sdk, id: sl_gspi}
-- {from: wiseconnect3_sdk, id: sl_http_server}
-- {from: wiseconnect3_sdk, id: sl_si91x_internal_stack}
-- {from: wiseconnect3_sdk, id: sl_si91x_mem_pool_buffers_with_quota}
-- {from: wiseconnect3_sdk, id: sl_si91x_nvm3}
-- {from: wiseconnect3_sdk, id: sl_watchdog_timer}
-- {from: wiseconnect3_sdk, id: syscalls}
-- instance: [timer0]
-  from: wiseconnect3_sdk
+- package: simplicity_sdk
+  vendor: silabs
+  id: freertos
+- package: simplicity_sdk
+  vendor: silabs
+  id: freertos_heap_4
+- package: simplicity_sdk
+  vendor: silabs
+  id: sl_main
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: SIWG917Y111MGABA
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: basic_network_config_manager
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: brd2708a
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: si91x_mem_config_3
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_config_timer
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_gpio
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_gspi
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_http_server
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_si91x_internal_stack
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_si91x_mem_pool_buffers_with_quota
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_si91x_nvm3
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_watchdog_timer
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: syscalls
+- package: wiseconnect3_sdk
+  instance:
+  - timer0
+  vendor: silabs
   id: ulp_timers_instance
-- {from: wiseconnect3_sdk, id: wifi}
-- {from: wiseconnect3_sdk, id: wifi_resources}
-- {from: wiseconnect3_sdk, id: wiseconnect3_common}
-- {id: freertos}
-- {id: freertos_heap_4}
-- {id: sl_main}
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: wifi
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: wifi_resources
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: wiseconnect_common
+autoselected_components:
+- package: simplicity_sdk
+  vendor: silabs
+  id: agents_md
+- package: simplicity_sdk
+  vendor: silabs
+  id: atomic
+- package: simplicity_sdk
+  vendor: silabs
+  id: bit
+- package: simplicity_sdk
+  vendor: silabs
+  id: cmsis_common
+- package: simplicity_sdk
+  vendor: silabs
+  id: cmsis_core
+- package: simplicity_sdk
+  vendor: silabs
+  id: cmsis_os2_ext_task_register
+- package: simplicity_sdk
+  vendor: silabs
+  id: cmsis_rtos2_headers
+- package: simplicity_sdk
+  vendor: silabs
+  id: cmsis_rtos2_init
+- package: simplicity_sdk
+  vendor: silabs
+  id: cmsis_rtos2_tick
+- package: simplicity_sdk
+  vendor: silabs
+  id: code_classification
+- package: simplicity_sdk
+  vendor: silabs
+  id: component_catalog
+- package: simplicity_sdk
+  vendor: silabs
+  id: ecode
+- package: simplicity_sdk
+  vendor: silabs
+  id: emlib_core
+- package: simplicity_sdk
+  vendor: silabs
+  id: event_handler
+- package: simplicity_sdk
+  vendor: silabs
+  id: freertos_kernel_cortexm
+- package: simplicity_sdk
+  vendor: silabs
+  id: log_none
+- package: simplicity_sdk
+  vendor: silabs
+  id: mem_pool
+- package: simplicity_sdk
+  vendor: silabs
+  id: nvm3_default
+- package: simplicity_sdk
+  vendor: silabs
+  id: nvm3_default_config
+- package: simplicity_sdk
+  vendor: silabs
+  id: nvm3_default_flash_backend
+- package: simplicity_sdk
+  vendor: silabs
+  id: nvm3_source
+- package: simplicity_sdk
+  vendor: silabs
+  id: nvm3_trace_config
+- package: simplicity_sdk
+  vendor: silabs
+  id: sl_assert
+- package: simplicity_sdk
+  vendor: silabs
+  id: sl_common
+- package: simplicity_sdk
+  vendor: silabs
+  id: sl_core
+- package: simplicity_sdk
+  vendor: silabs
+  id: sl_main_init
+- package: simplicity_sdk
+  vendor: silabs
+  id: sl_main_kernel
+- package: simplicity_sdk
+  vendor: silabs
+  id: sl_main_memory_init
+- package: simplicity_sdk
+  vendor: silabs
+  id: sl_main_process_action
+- package: simplicity_sdk
+  vendor: silabs
+  id: sl_string
+- package: simplicity_sdk
+  vendor: silabs
+  id: slist
+- package: simplicity_sdk
+  vendor: silabs
+  id: status
+- package: simplicity_sdk
+  vendor: silabs
+  id: toolchain_variant_arm
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: basic_credential_manager
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: board_configuration_headers
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: brd2708a_config
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: bsd_socket
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: bsd_socket_api
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: cmsis_common_driver
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: cmsis_driver_headers
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: cmsis_gspi
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: cmsis_peripheral_headers
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: cmsis_udma
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: cmsis_usart
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: cmsis_usart_driver
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: external_flash_none
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: external_psram_8mb
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: freertos_config
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: malloc_thread_safety
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: network_manager
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: opn_config
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: romdriver_clks
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: romdriver_crc
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: romdriver_ct
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: romdriver_egpio
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: romdriver_headers
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: romdriver_packing
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: romdriver_power_save
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: romdriver_romtable
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: romdriver_romtable_headers
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: romdriver_timer
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: romdriver_udma
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: romdriver_udma_wrapper
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: romdriver_ulpss
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_adc
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_aux_reference_volt_config
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_board
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_chip
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_clock_update
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_crc
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_ct
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_dac
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_egpio
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_gspi
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_headers
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_opamp
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_timers
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_udma
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_udma_wrapper
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_usart
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: rsilib_userconfig
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: si91x_32kHz_external_oscillator
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: si91x_common_flash
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: si91x_debug
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: si91x_device_init_nvic
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: si91x_log_none
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: si91x_stack_size_configuration
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_adc
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_bjt_temperature_sensor
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_clock_manager
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_dma
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_gpio_peripheral
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_si91x_agents_md
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_si91x_asynchronous_socket
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_si91x_common_flash_nvm3
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_si91x_errno
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_si91x_fwup
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_si91x_mcu
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_si91x_socket
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_si91x_wireless
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sl_ulp_timer
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sli_buffer_manager
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sli_command_engine
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sli_event_engine
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sli_hal_si91x
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sli_queue_manager
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sli_routing_utility
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sli_si91x_wifi_command_engine
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sli_si91x_wifi_event_handler
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: sli_wifi
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: systemlevel_bod
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: systemlevel_headers
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: systemlevel_ipmu
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: systemlevel_pll
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: systemlevel_power_save
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: systemlevel_reg_spi
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: systemlevel_rtc
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: systemlevel_temp_sensor
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: systemlevel_time_period
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: systemlevel_ulpss_clk
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: systemlevel_wwdt
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: udma_linker_config
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: wiseconnect_toolchain_gcc_standard
+- package: wiseconnect3_sdk
+  vendor: silabs
+  id: wiseconnect_toolchain_plugin
 other_file:
-- {path: resources/readme/access_point_output.png}
-- {path: resources/readme/setup_soc_ncp.png}
+- path: resources/readme/access_point_output.png
+- path: resources/readme/setup_soc_ncp.png
 define:
-- {name: SL_SI91X_PRINT_DBG_LOG}
+- name: SL_SI91X_PRINT_DBG_LOG
 configuration:
-- {name: SL_BOARD_ENABLE_VCOM, value: '1'}
+- name: SL_BOARD_ENABLE_VCOM
+  value: '1'
 ui_hints:
   highlight:
-  - {path: readme.md, focus: true}
+  - path: readme.md
+    focus: true
 sdk_extension:
-- {vendor: null, id: wiseconnect3_sdk, version: 3.5.2}
+- vendor: silabs
+  id: wiseconnect3_sdk
+  version: 4.1.2
 post_build:
-- {path: wifi_gspi_merged.slpb}
-
+- path: wifi_gspi_merged.slpb

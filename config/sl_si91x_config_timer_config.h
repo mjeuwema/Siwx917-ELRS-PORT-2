@@ -1,54 +1,77 @@
 /***************************************************************************/ /**
  * @file sl_si91x_config_timer_config.h
- * @brief Config Timer configuration file for ELRS hw_timer
- * 
- * This configures the Configurable Timer (CT) for use as the ELRS hardware
- * timer, providing precise timing for packet synchronization.
- * 
- * The CT provides crystal-accurate timing (16MHz from PLL) vs the ULP Timer's
- * RC oscillator which has ±1-2% tolerance.
+ * @brief Config Timer configuration file.
+ *******************************************************************************
+ * # License
+ * <b>Copyright 2023 Silicon Laboratories Inc. www.silabs.com</b>
+ *******************************************************************************
+ *
+ * SPDX-License-Identifier: Zlib
+ *
+ * The licensor of this software is Silicon Laboratories Inc.
+ *
+ * This software is provided 'as-is', without any express or implied
+ * warranty. In no event will the authors be held liable for any damages
+ * arising from the use of this software.
+ *
+ * Permission is granted to anyone to use this software for any purpose,
+ * including commercial applications, and to alter it and redistribute it
+ * freely, subject to the following restrictions:
+ *
+ * 1. The origin of this software must not be misrepresented; you must not
+ *    claim that you wrote the original software. If you use this software
+ *    in a product, an acknowledgment in the product documentation would be
+ *    appreciated but is not required.
+ * 2. Altered source versions must be plainly marked as such, and must not be
+ *    misrepresented as being the original software.
+ * 3. This notice may not be removed or altered from any source distribution.
+ *
  ******************************************************************************/
 
 #ifndef SL_SI91X_CONFIG_TIMER_CONFIG_H
 #define SL_SI91X_CONFIG_TIMER_CONFIG_H
 
-#include "sl_si91x_config_timer.h"
-
 // <<< Use Configuration Wizard in Context Menu >>>
 
 /******************************* CT Configuration **************************/
-// <h> CT Configuration for ELRS hwTimer
+// <h> CT Configuration
 
-/* Use 16-bit mode - we only need Counter 0 for ELRS */
 #define SL_CT_MODE_32BIT_ENABLE_MACRO SL_COUNTER_16BIT
 
 //  <e>Config Timer UC Configuration
-//  <i> Enable: Use configuration from this file
+//  <i> Enable: Peripheral configuration is taken straight from the configuration set in the universal configuration (UC).
+//  <i> Disable: If the application demands it to be modified during runtime, use the sl_si91x_config_timer_set_configuration API to modify the peripheral configuration.
 //  <i> Default: 1
-//
-// ELRS configures this timer at runtime because the packet interval changes
-// with the selected RF rate. Leave UC disabled so the SDK honors the
-// sl_si91x_config_timer_set_configuration() argument from hw_timer.c.
 #define CONFIG_TIMER_UC 0
 
-// Counter-0 Direction: Up Counter for ELRS timing
-// We count up from 0 to match value, then interrupt fires
+// <o SL_COUNTER0_DIRECTION_MACRO> Counter-0 : Direction
+//   <SL_COUNTER0_UP=> Up Counter
+//   <SL_COUNTER0_DOWN=> Down Counter
+//   <SL_COUNTER0_UP_DOWN=> Up-Down Counter
+// <i> Default: SL_COUNTER0_UP
 #define SL_COUNTER0_DIRECTION_MACRO SL_COUNTER0_UP
 
-// Counter-1 Direction (not used for ELRS, but must be defined)
+// <o SL_COUNTER1_DIRECTION_MACRO> Counter-1 : Direction
+//   <SL_COUNTER1_UP=> Up Counter
+//   <SL_COUNTER1_DOWN=> Down Counter
+//   <SL_COUNTER1_UP_DOWN=> Up-Down Counter
+// <i> Default: SL_COUNTER1_UP
 #define SL_COUNTER1_DIRECTION_MACRO SL_COUNTER1_UP
 
-// Counter0: Enable Periodic mode - CRITICAL for ELRS tick/tock
-// Timer auto-reloads after reaching match value
+// <q SL_COUNTER0_PERIODIC_ENABLE_MACRO> Counter0 : Enable Periodic mode
+// <i> Default: 1
 #define SL_COUNTER0_PERIODIC_ENABLE_MACRO 1
 
-// Counter1: Not used for ELRS
+// <q SL_COUNTER1_PERIODIC_ENABLE_MACRO> Counter1 : Enable Periodic mode
+// <i> Default: 1
 #define SL_COUNTER1_PERIODIC_ENABLE_MACRO 0
 
-// Counter0: Disable sync trigger - we use software trigger
+// <q SL_COUNTER0_SYNC_TRIGGER_ENABLE_MACRO> Counter0 : Enable sync trigger
+// <i> Default: 1
 #define SL_COUNTER0_SYNC_TRIGGER_ENABLE_MACRO 0
 
-// Counter1: Disable sync trigger
+// <q SL_COUNTER1_SYNC_TRIGGER_ENABLE_MACRO> Counter1 : Enable sync trigger
+// <i> Default: 1
 #define SL_COUNTER1_SYNC_TRIGGER_ENABLE_MACRO 0
 
 // </e>
@@ -56,14 +79,13 @@
 // </h>
 // <<< end of configuration section >>>
 
-/* CT Configuration structure for ELRS timing */
 sl_config_timer_config_t ct_configuration = {
   .is_counter_mode_32bit_enabled    = SL_CT_MODE_32BIT_ENABLE_MACRO,
   .is_counter0_soft_reset_enabled   = false,
   .is_counter0_periodic_enabled     = SL_COUNTER0_PERIODIC_ENABLE_MACRO,
-  .is_counter0_trigger_enabled      = false,  /* We use software trigger */
+  .is_counter0_trigger_enabled      = false,
   .is_counter0_sync_trigger_enabled = SL_COUNTER0_SYNC_TRIGGER_ENABLE_MACRO,
-  .is_counter0_buffer_enabled       = true,   /* Enable buffer for glitch-free updates */
+  .is_counter0_buffer_enabled       = false,
   .is_counter1_soft_reset_enabled   = false,
   .is_counter1_periodic_enabled     = SL_COUNTER1_PERIODIC_ENABLE_MACRO,
   .is_counter1_trigger_enabled      = false,
@@ -72,12 +94,6 @@ sl_config_timer_config_t ct_configuration = {
   .counter0_direction               = SL_COUNTER0_DIRECTION_MACRO,
   .counter1_direction               = SL_COUNTER1_DIRECTION_MACRO,
 };
-
-/* 
- * Pin configuration - CT doesn't need GPIO pins for ELRS timing
- * (we only use the internal interrupt, not PWM outputs)
- * These are placeholder definitions to satisfy the SDK
- */
 
 // <<< sl:start pin_tool >>>
 // <sct signal=IN0,(OUT0),(OUT1)> SL_SCT

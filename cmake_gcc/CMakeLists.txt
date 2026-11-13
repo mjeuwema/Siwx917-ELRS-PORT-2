@@ -55,40 +55,45 @@ set(SIW917_ELRS_MAVLINK_DIR
 # which contains the content of the SLC project
 include(wifi_gspi_merged.cmake)
 
+# WiSeConnect 4.1.2 (the package folder name comes from slt; see
+# wifi_gspi_merged.cmake for the same path).
 if(NOT WISECONNECT3_SDK_DIR)
-    set(WISECONNECT3_SDK_DIR "${SDK_PATH}/../../wisece6a05cd369ee2/p")
+    set(WISECONNECT3_SDK_DIR "${SDK_PATH}/../../wisec38f6bd2d4243a/p")
 endif()
 set(SIW917_CRYPTO_DIR
     "${WISECONNECT3_SDK_DIR}/components/device/silabs/si91x/wireless/crypto")
-set(SIW917_GCM_SRC "${SIW917_CRYPTO_DIR}/gcm/src/sl_si91x_gcm.c")
-if(EXISTS "${SIW917_GCM_SRC}")
-    target_sources(slc PRIVATE
-        "${SIW917_GCM_SRC}"
-        "${SIW917_CRYPTO_DIR}/hmac/src/sl_si91x_hmac.c"
-        "${SIW917_CRYPTO_DIR}/trng/src/sl_si91x_trng.c"
-        "${SIW917_CRYPTO_DIR}/wrap/src/sl_si91x_wrap.c"
-        "${SIW917_CRYPTO_DIR}/puf/src/sl_si91x_puf.c"
-    )
-    target_include_directories(slc PUBLIC
-        "${SIW917_CRYPTO_DIR}/gcm/inc"
-        "${SIW917_CRYPTO_DIR}/hmac/inc"
-        "${SIW917_CRYPTO_DIR}/trng/inc"
-        "${SIW917_CRYPTO_DIR}/wrap/inc"
-        "${SIW917_CRYPTO_DIR}/puf/inc"
-        "${SIW917_CRYPTO_DIR}/wrap/config"
-        "${SIW917_CRYPTO_DIR}/inc"
-    )
-    target_compile_definitions(slc PUBLIC
-        MLRS_HAVE_SI91X_GCM=1
-        MLRS_HAVE_SI91X_HMAC=1
-        MLRS_HAVE_SI91X_TRNG=1
-        MLRS_HAVE_SI91X_WRAP=1
-        MLRS_HAVE_SI91X_PUF=1
-        # As the SDK sl_si91x_puf component does; changes an SDK driver struct,
-        # so it must reach every slc source (PUBLIC).
-        SLI_PUF_ENABLE
-    )
-endif()
+set(SIW917_CRYPTO_SOURCES
+    "${SIW917_CRYPTO_DIR}/gcm/src/sl_si91x_gcm.c"
+    "${SIW917_CRYPTO_DIR}/hmac/src/sl_si91x_hmac.c"
+    "${SIW917_CRYPTO_DIR}/trng/src/sl_si91x_trng.c"
+    "${SIW917_CRYPTO_DIR}/wrap/src/sl_si91x_wrap.c"
+)
+# A missing driver used to drop hardware AES-GCM silently (software fallback);
+# fail the configure step instead.
+foreach(src IN LISTS SIW917_CRYPTO_SOURCES)
+    if(NOT EXISTS "${src}")
+        message(FATAL_ERROR "SiWx917 crypto driver not found: ${src}")
+    endif()
+endforeach()
+target_sources(slc PRIVATE ${SIW917_CRYPTO_SOURCES})
+target_include_directories(slc PUBLIC
+    "${SIW917_CRYPTO_DIR}/gcm/inc"
+    "${SIW917_CRYPTO_DIR}/hmac/inc"
+    "${SIW917_CRYPTO_DIR}/trng/inc"
+    "${SIW917_CRYPTO_DIR}/wrap/inc"
+    "${SIW917_CRYPTO_DIR}/wrap/config"
+    "${SIW917_CRYPTO_DIR}/inc"
+)
+target_compile_definitions(slc PUBLIC
+    MLRS_HAVE_SI91X_GCM=1
+    MLRS_HAVE_SI91X_HMAC=1
+    MLRS_HAVE_SI91X_TRNG=1
+    MLRS_HAVE_SI91X_WRAP=1
+)
+# WiSeConnect 4.1.2 ships no PUF driver (no sl_si91x_puf_*, no
+# SLI_COMMON_REQ_PUF_* request IDs), so MLRS_HAVE_SI91X_PUF stays undefined:
+# mlrs_key_store.c keeps the mLRS key in flash in clear, as on a chip without
+# the PUF activation code, and /mlrs-key says so.
 
 #=============================================================================
 # ELRS C++ Platform Abstraction Layer for SiW917
@@ -1018,6 +1023,14 @@ add_executable(wifi_gspi_merged
 target_sources(wifi_gspi_merged PRIVATE "../src/mlrs_key_web.c")
 # Chip-locked key storage, called from elrs_config.c (slc target)
 target_sources(slc PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src/mlrs_key_store.c")
+# Project sources the slcp does not list. They used to be hand-added to the
+# generated wifi_gspi_merged.cmake, which slc rewrites on every generation.
+target_sources(slc PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src/crsf_serial.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src/dio1_hp_gpio_test.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src/lr1121_rx_test.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../src/lr1121_tcxo_test.c"
+)
 
 # Get the include directories from slc and apply them to our executable
 # This is needed because C++ source files need SDK headers during compilation
