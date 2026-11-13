@@ -338,3 +338,42 @@ To check on the first board with this firmware: boot and the NWP version,
 WiFi AP and the web UI, BLE, the `AES-GCM backend=` boot line (seal and open
 should both say hardware), radio timing (new compiler and linker layout), and
 CRSF on USART0/UART1.
+
+### Build settings 4.1.2 changes, checked for this board
+
+- **Wi-Fi/BLE RF switch.** `SL_SI91X_EXT_FEAT_FRONT_END_SWITCH_PINS_ULP_GPIO_4_5_0`
+  (set in `ble_gatt_probe.c` and the SDK's default Wi-Fi config) now means
+  BIT(30), the chip's internal T/R switch, because the `SIWG917Y111MGABA`
+  component defines `SLI_SI91X_DEVICE_WITH_INT_RF_SWITCH`. On 3.5.2 it was
+  BIT(29): an external switch driven by ULP_GPIO 4/5/0. The Veda datasheet
+  lists an integrated T/R switch, and Ezurio's reference design uses
+  ULP_GPIO_0/4/5 as ordinary GPIO, so 4.1.2's setting fits the module. On
+  Gemini B0 those three pads are unconnected, so neither setting drives
+  anything on the board. If Wi-Fi or BLE is weak on a 3.5.2 build, suspect
+  the 3.5.2 setting.
+- **`SL_SI91X_GSPI_DMA`** is now set by the `sl_gspi` component, so GSPI DMA
+  would go through the SL DMA driver. The radio SPI runs with DMA off (FIFO
+  interrupt mode), so radio transfers are unchanged. The SDK's
+  `GSPI_WriteDummyByte()` now replaces the no-op stub in `lr1121_driver.c`:
+  one dummy byte at GSPI configuration, with CS0 held high on GPIO.
+- `SL_SI91X_ACX_MODULE` (Y module) only picks default pins in the generic
+  RTE template, as in 3.5.2.
+
+### First board on 4.1.2: flashing
+
+Images:
+
+| Image | File |
+|---|---|
+| NWP, once per board | `connectivity_firmware/standard/SiWG917-B.2.16.5.2.0.10.rps` in the 4.1.2 package (`%USERPROFILE%\.silabs\slt\installs\conan\p\wisec38f6bd2d4243a\p`) |
+| RX (preset `gemini_b0_rx`) | `cmake_gcc/build_gemini_b0_rx/base/wifi_gspi_merged.rps` |
+| TX (preset `tx-gemini-b0`) | `cmake_gcc/build-tx-gemini-b0/base/wifi_gspi_merged.rps` |
+
+Over SWD with a J-Link, NWP first, then the RX or TX image:
+
+    commander rps load <NWP .rps> -d SiWG917M111MGTBA
+    commander rps load <RX or TX .rps> -d SiWG917M111MGTBA
+
+`-d` names the chip inside the Veda module. Each build also writes
+`wifi_gspi_merged_isp.bin` for the UART bootloader (CP2105, GPIO_8/9); that
+path is untried.
