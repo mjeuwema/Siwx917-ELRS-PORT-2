@@ -23,6 +23,7 @@
 #include "sl_constants.h"
 #include "sl_utility.h"
 #include "sl_wifi.h"
+#include "siw917_wifi_config.h"
 #include "sl_wifi_callback_framework.h"
 
 #include <stdbool.h>
@@ -824,9 +825,9 @@ static const sl_wifi_device_configuration_t ble_wifi_config = {
              SL_SI91X_TCP_IP_FEAT_EXTENSION_VALID),
         .custom_feature_bit_map = SL_SI91X_CUSTOM_FEAT_EXTENTION_VALID,
         .ext_custom_feature_bit_map =
-            (SL_SI91X_EXT_FEAT_LOW_POWER_MODE | SL_SI91X_EXT_FEAT_XTAL_CLK |
+            (SL_SI91X_EXT_FEAT_LOW_POWER_MODE | SIW917_SLEEP_CLOCK_BITS |
              MEMORY_CONFIG |
-             SL_SI91X_EXT_FEAT_FRONT_END_SWITCH_PINS_ULP_GPIO_4_5_0 |
+             SIW917_FRONT_END_SWITCH_BITS |
              SL_SI91X_EXT_FEAT_BT_CUSTOM_FEAT_ENABLE),
         .ext_tcp_ip_feature_bit_map = SL_SI91X_CONFIG_FEAT_EXTENTION_VALID,
         .bt_feature_bit_map =

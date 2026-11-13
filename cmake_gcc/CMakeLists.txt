@@ -11,9 +11,23 @@ project(
 	LANGUAGES C CXX ASM
 )
 
-# Include the definition of the slc_wifi_gspi_merged target,
-# which contains the content of the SLC project
-include(wifi_gspi_merged.cmake)
+# Board profile (pins and topology in src/siw917_board.h). It also picks the
+# SDK project: the dev kit's (SIWG917Y111MGABA on BRD2708A, generated in the
+# repo root) or Gemini B0's (SIWG917M111MGTBA on BRD4338A with the 32 kHz RC
+# clock, generated in gemini_b0/ by tools/gen_gemini_slc.py).
+set(SIW917_BOARD "devkit" CACHE STRING
+    "Target board: devkit (SiW917 kit + radio modules) or gemini_b0 (Gemini RX/TX B0)")
+set_property(CACHE SIW917_BOARD PROPERTY STRINGS devkit gemini_b0)
+
+# Include the definition of the slc target, which contains the content of the
+# SLC project for the selected board.
+if(SIW917_BOARD STREQUAL "gemini_b0")
+    include(${CMAKE_CURRENT_LIST_DIR}/../gemini_b0/cmake_gcc/wifi_gspi_merged.cmake)
+elseif(SIW917_BOARD STREQUAL "devkit")
+    include(wifi_gspi_merged.cmake)
+else()
+    message(FATAL_ERROR "Unknown SIW917_BOARD '${SIW917_BOARD}' (devkit or gemini_b0)")
+endif()
 
 # Keep the flight-controller CRSF/MAVLink serial path off the byte-IRQ path.
 # The SiW917 USART0 CMSIS driver enables UDMA resources from this definition.
@@ -61,11 +75,8 @@ target_compile_definitions(slc PUBLIC
 # mlrs_key_store.c keeps the mLRS key in flash in clear, as on a chip without
 # the PUF activation code, and /mlrs-key says so.
 #=============================================================================
-# Board profile (see src/siw917_board.h)
+# Board profile (see src/siw917_board.h; SIW917_BOARD is set at the top)
 #=============================================================================
-set(SIW917_BOARD "devkit" CACHE STRING
-    "Target board: devkit (SiW917 kit + radio modules) or gemini_b0 (Gemini RX/TX B0)")
-set_property(CACHE SIW917_BOARD PROPERTY STRINGS devkit gemini_b0)
 if(ELRS_CPP_DIR MATCHES "elrs_cpp_lr2021/?$")
     # The shared C transport (src/lr1121_driver.c) must use LR20xx opcodes,
     # e.g. SetRx 0x020C instead of LR1121's 0x0209.
@@ -76,8 +87,6 @@ if(SIW917_BOARD STREQUAL "gemini_b0")
     # the C radio helper and the C++ driver agree on the radio topology.
     target_compile_definitions(slc PUBLIC SIW917_BOARD_GEMINI_B0=1)
     message(STATUS "Board profile: Gemini RX/TX B0 (dual LR2021, shared TCXO, 2.4 GHz FEM)")
-elseif(NOT SIW917_BOARD STREQUAL "devkit")
-    message(FATAL_ERROR "Unknown SIW917_BOARD '${SIW917_BOARD}' (devkit or gemini_b0)")
 endif()
 
 set(SIW917_BLE_SDK_SOURCES
@@ -188,6 +197,8 @@ add_executable(wifi_gspi_merged
 target_sources(wifi_gspi_merged PRIVATE "../src/mlrs_key_web.c")
 # Chip-locked key storage, called from elrs_config.c (slc target)
 target_sources(slc PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src/mlrs_key_store.c")
+# Board RF switch and NWP sleep clock for Wi-Fi/BLE (slc target, like the callers)
+target_sources(slc PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src/siw917_wifi_config.c")
 # Project sources the slcp does not list. They used to be hand-added to the
 # generated wifi_gspi_merged.cmake, which slc rewrites on every generation.
 target_sources(slc PRIVATE
