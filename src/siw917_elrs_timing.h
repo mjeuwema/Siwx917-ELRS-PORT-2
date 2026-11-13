@@ -1,5 +1,8 @@
 #pragma once
 
+/* Board profile first: it only pre-defines defaults used below. */
+#include "siw917_board.h"
+
 /*
  * Timing-first RX profile for SiW917 ELRS.
  *
@@ -9,6 +12,133 @@
  */
 #ifndef SIW917_ELRS_TIMING_LEAN
 #define SIW917_ELRS_TIMING_LEAN 1
+#endif
+
+/*
+ * Dual-LR1121 bring-up switches.
+ *
+ * SINGLE_LR1121_RX is the hardware profile for running with only the mikroBUS
+ * LR1121 populated. Keep this enabled when the second LR1121 is physically
+ * removed; otherwise radio2 version probing correctly reads 0x00 and the RX
+ * enters radio-failed status.
+ *
+ * PROBE initializes and version-checks a second LR1121 on the shared GSPI bus,
+ * but keeps upstream ELRS in single-radio mode. Use this first to validate
+ * wiring and chip-select/BUSY/reset timing without risking the working RX link.
+ *
+ * UPSTREAM_DUAL exposes GPIO_PIN_NSS_2 to ELRS, advertises true diversity, and
+ * lets upstream dual-radio/Gemini packet paths run. Do not enable until PROBE
+ * passes cleanly with both radios wired; the first Radio2 IRQ implementation is
+ * intentionally deferred/safe rather than timing-optimized.
+ */
+#ifndef SIW917_ELRS_SINGLE_LR1121_RX
+#define SIW917_ELRS_SINGLE_LR1121_RX 1
+#endif
+
+#ifndef SIW917_ELRS_DUAL_RADIO_PROBE
+#define SIW917_ELRS_DUAL_RADIO_PROBE (!SIW917_ELRS_SINGLE_LR1121_RX)
+#endif
+
+#ifndef SIW917_ELRS_UPSTREAM_DUAL_RADIO
+#define SIW917_ELRS_UPSTREAM_DUAL_RADIO (!SIW917_ELRS_SINGLE_LR1121_RX)
+#endif
+
+#ifndef SIW917_ELRS_RADIO2_IRQ_READY
+#define SIW917_ELRS_RADIO2_IRQ_READY 1
+#endif
+
+/*
+ * Keep LR1121 dual-band/crossband air rates gated separately from same-band
+ * Gemini/diversity bring-up. Enable this only when the port explicitly routes
+ * radio1 on the primary sub-GHz FHSS domain and radio2 on the 2.4 GHz domain.
+ */
+#ifndef SIW917_ELRS_ENABLE_CROSSBAND_RATES
+#define SIW917_ELRS_ENABLE_CROSSBAND_RATES (!SIW917_ELRS_SINGLE_LR1121_RX)
+#endif
+
+#ifndef SIW917_ELRS_CROSSBAND_TEST_LOG
+#define SIW917_ELRS_CROSSBAND_TEST_LOG 0
+#endif
+
+/*
+ * The 900 MHz SF5 acquisition rates are normal selectable TX modes. Keep this
+ * as an emergency opt-out only; disabling it skips FCC915 250 Hz during scan.
+ */
+#ifndef SIW917_ELRS_SKIP_FAST_SF5_900_SCAN
+#define SIW917_ELRS_SKIP_FAST_SF5_900_SCAN 0
+#endif
+
+#ifndef SIW917_ELRS_SKIP_900_200HZ_FULL_SCAN
+#define SIW917_ELRS_SKIP_900_200HZ_FULL_SCAN 0
+#endif
+
+/*
+ * 200 Hz Full on 900 MHz has a 5 ms RF interval with a long full-res packet.
+ * Keep this as an emergency SiW917-only guardrail while timing is being
+ * hardened. The upstream-equivalent default is 2, which does not clamp a TX
+ * request for 1:2 telemetry.
+ */
+#ifndef SIW917_ELRS_MIN_TLM_DENOM_200HZ_FULL_GEMINI
+#define SIW917_ELRS_MIN_TLM_DENOM_200HZ_FULL_GEMINI 2
+#endif
+
+/*
+ * Matched TX power changes are not protocol-critical on every telemetry slot,
+ * but committing them costs extra LR1121 commands. In the tightest SiW917 case
+ * (900 MHz 200 Hz Full + Gemini + 1:2 telemetry), defer those commits until the
+ * link moves to a less timing-sensitive mode.
+ */
+#ifndef SIW917_ELRS_DEFER_PWR_COMMIT_200HZ_FULL_GEMINI
+#define SIW917_ELRS_DEFER_PWR_COMMIT_200HZ_FULL_GEMINI 1
+#endif
+
+#ifndef SIW917_ELRS_LOG_CONNECTED_PWR_UPDATES
+#define SIW917_ELRS_LOG_CONNECTED_PWR_UPDATES 0
+#endif
+
+/*
+ * The SiW917 HAL performs the Waveshare TCXO/XOSC bring-up and CalibImage for
+ * each LR1121 before LR1121Driver::Begin() returns to the upstream-shaped
+ * driver code. Re-running CalibImage here has proven intermittent after the
+ * radios are already configured, so leave the runtime duplicate disabled.
+ */
+#ifndef SIW917_ELRS_RUNTIME_CALIB_IMAGE
+#define SIW917_ELRS_RUNTIME_CALIB_IMAGE 0
+#endif
+
+#if SIW917_ELRS_UPSTREAM_DUAL_RADIO && !SIW917_ELRS_RADIO2_IRQ_READY
+#error "Enable SIW917_ELRS_UPSTREAM_DUAL_RADIO only after Radio2 DIO9 IRQ support is compiled in."
+#endif
+
+#ifndef SIW917_ELRS_RADIO2_NSS_PIN
+#define SIW917_ELRS_RADIO2_NSS_PIN 50
+#endif
+
+#ifndef SIW917_ELRS_RADIO2_BUSY_PIN
+#define SIW917_ELRS_RADIO2_BUSY_PIN 51
+#endif
+
+#ifndef SIW917_ELRS_RADIO2_DIO_PIN
+#define SIW917_ELRS_RADIO2_DIO_PIN 47
+#endif
+
+#ifndef SIW917_ELRS_RADIO2_RST_PIN
+#define SIW917_ELRS_RADIO2_RST_PIN 49
+#endif
+
+/* Full LR1121/TCXO bring-up traces are useful only when debugging radio init. */
+#ifndef SIW917_ELRS_RADIO_INIT_VERBOSE
+#define SIW917_ELRS_RADIO_INIT_VERBOSE 0
+#endif
+
+/* Radio2 pin-probe dumps are boot-only validation noise after wiring is proven. */
+#ifndef SIW917_ELRS_RADIO2_GPIO_PROBE_DIAG
+#define SIW917_ELRS_RADIO2_GPIO_PROBE_DIAG SIW917_ELRS_RADIO_INIT_VERBOSE
+#endif
+
+/* DIO init/vector details are useful during IRQ bring-up, not normal RF tests. */
+#ifndef SIW917_ELRS_DIO_INIT_VERBOSE
+#define SIW917_ELRS_DIO_INIT_VERBOSE SIW917_ELRS_RADIO_INIT_VERBOSE
 #endif
 
 /* Boot/init timer logs are useful for bring-up, but not for timing runs. */
@@ -293,6 +423,20 @@
  */
 #ifndef SIW917_ELRS_DYNPOWER_STATS_DIAG
 #define SIW917_ELRS_DYNPOWER_STATS_DIAG 0
+#endif
+
+/*
+ * Always-available health snapshot for BLE/Web/raw diagnostics. This keeps
+ * high-water counters only and prints nothing by itself. It intentionally
+ * measures the ELRS task loop, not LR1121 IRQ internals, so it is useful for
+ * feature-regression checks without adding serial spam.
+ */
+#ifndef SIW917_ELRS_HEALTH_DIAG
+#define SIW917_ELRS_HEALTH_DIAG 1
+#endif
+
+#ifndef SIW917_ELRS_HEALTH_LOOP_SLOW_US
+#define SIW917_ELRS_HEALTH_LOOP_SLOW_US 1000U
 #endif
 
 /*

@@ -32,6 +32,17 @@ option(SIW917_ELRS_EVENT_COUNTERS
     "Collect low-overhead RF counters for event-only TX diagnostics"
     OFF
 )
+option(SIW917_ELRS_RADIO_LR2021
+    "Use the LR2021 radio layer (src/lr2021_radio) instead of the LR1121 driver"
+    OFF
+)
+set(SIW917_BOARD "devkit" CACHE STRING
+    "Target board: devkit (DK2605A + LR1121 breakout) or gemini_b0 (Gemini RX/TX B0)")
+set_property(CACHE SIW917_BOARD PROPERTY STRINGS devkit gemini_b0)
+set(ELRS_LR2021_EXTERNAL_TCXO OFF CACHE BOOL
+    "LR2021 only: shared externally powered 32 MHz TCXO instead of crystals")
+set(ELRS_LR2021_TCXO_STARTUP_MS "10" CACHE STRING
+    "LR2021 external TCXO startup time in milliseconds (1..1000)")
 set(SIW917_ELRS_UPSTREAM_DIR "" CACHE PATH
     "Path to an official ExpressLRS src directory containing src/tx_main.cpp"
 )
@@ -913,6 +924,57 @@ elseif(NOT SIW917_ELRS_TARGET_TX)
 endif()
 
 #=============================================================================
+# LR2021 radio layer and board profile (swaps only the radio stack)
+#=============================================================================
+set(SIW917_LR2021_RADIO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src/lr2021_radio")
+if(SIW917_BOARD STREQUAL "gemini_b0")
+    if(NOT SIW917_ELRS_RADIO_LR2021)
+        message(FATAL_ERROR "SIW917_BOARD=gemini_b0 needs SIW917_ELRS_RADIO_LR2021=ON")
+    endif()
+    target_compile_definitions(slc PUBLIC SIW917_BOARD_GEMINI_B0=1)
+    message(STATUS "Board profile: Gemini RX/TX B0 (dual LR2021, shared TCXO, 2.4 GHz FEM)")
+elseif(NOT SIW917_BOARD STREQUAL "devkit")
+    message(FATAL_ERROR "Unknown SIW917_BOARD '${SIW917_BOARD}' (devkit or gemini_b0)")
+endif()
+if(SIW917_ELRS_RADIO_LR2021)
+    if(NOT (SIW917_ELRS_TARGET_TX AND SIW917_ELRS_USE_UPSTREAM_TX_MAIN))
+        message(FATAL_ERROR "SIW917_ELRS_RADIO_LR2021 is wired for the upstream tx_main TX build only")
+    endif()
+    # C++ driver and HAL from the LR2021 RX line, plus the dual-radio C
+    # transport; the LR1121 copies stay untouched for the LR1121 build.
+    set(ELRS_LR1121_SOURCE "${SIW917_LR2021_RADIO_DIR}/LR1121.cpp")
+    list(TRANSFORM ELRS_PLATFORM_SOURCES REPLACE
+        "^\\.\\./src/elrs_cpp/hal/LR1121_hal\\.cpp$"
+        "${SIW917_LR2021_RADIO_DIR}/LR1121_hal.cpp")
+    list(TRANSFORM ELRS_CPP_SOURCES REPLACE
+        "^.*/(siw917_upstream_transport|LR1121Driver)/LR1121\\.cpp$"
+        "${ELRS_LR1121_SOURCE}")
+    list(FIND ELRS_PLATFORM_SOURCES "${SIW917_LR2021_RADIO_DIR}/LR1121_hal.cpp" _lr2021_hal_idx)
+    list(FIND ELRS_CPP_SOURCES "${ELRS_LR1121_SOURCE}" _lr2021_drv_idx)
+    if(_lr2021_hal_idx EQUAL -1 OR _lr2021_drv_idx EQUAL -1)
+        message(FATAL_ERROR "LR2021 radio layer: could not swap the LR1121 driver/HAL sources")
+    endif()
+    get_target_property(_slc_sources slc SOURCES)
+    list(FILTER _slc_sources EXCLUDE REGEX "/src/lr1121_driver\\.c$")
+    list(APPEND _slc_sources "${SIW917_LR2021_RADIO_DIR}/lr1121_driver.c")
+    set_property(TARGET slc PROPERTY SOURCES ${_slc_sources})
+    target_compile_definitions(slc PUBLIC SIW917_ELRS_RADIO_LR2021=1)
+    # Upstream sources resolve quoted includes through -iquote; put the LR2021
+    # driver headers (LR1121.h, LR1121Driver.h, SX12xxDriverCommon.h with the
+    # 128-byte RX buffer mLRS needs) ahead of upstream's LR1121 driver.
+    list(PREPEND ELRS_UPSTREAM_SOURCE_INCLUDE_DIRS "${SIW917_LR2021_RADIO_DIR}")
+    if(ELRS_LR2021_EXTERNAL_TCXO)
+        if(NOT ELRS_LR2021_TCXO_STARTUP_MS MATCHES "^[1-9][0-9]*$" OR
+           ELRS_LR2021_TCXO_STARTUP_MS GREATER 1000)
+            message(FATAL_ERROR "TCXO startup time must be an integer from 1 to 1000 ms")
+        endif()
+        set(_lr2021_tcxo_defs ELRS_LR2021_EXTERNAL_TCXO=1
+            ELRS_LR2021_TCXO_STARTUP_MS=${ELRS_LR2021_TCXO_STARTUP_MS})
+    endif()
+    message(STATUS "Radio layer: LR2021 (${SIW917_LR2021_RADIO_DIR})")
+endif()
+
+#=============================================================================
 # Main executable
 #=============================================================================
 
@@ -963,6 +1025,11 @@ if(SIW917_ELRS_TARGET_TX)
             SIW917_ELRS_RAW_GSPI_STATS_DIAG=1
         )
     endif()
+endif()
+
+if(SIW917_ELRS_RADIO_LR2021)
+    target_include_directories(wifi_gspi_merged BEFORE PUBLIC "${SIW917_LR2021_RADIO_DIR}")
+    target_compile_definitions(wifi_gspi_merged PRIVATE ${_lr2021_tcxo_defs})
 endif()
 
 target_include_directories(wifi_gspi_merged PUBLIC

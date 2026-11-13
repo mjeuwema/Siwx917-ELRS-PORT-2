@@ -1,66 +1,122 @@
 {
-    "version": 6,
-    "cmakeMinimumRequired": {
-      "major": 3,
-      "minor": 25,
-      "patch": 0
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "project",
+      "displayName": "Configure wifi_gspi_merged",
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/build",
+      "toolchainFile": "${sourceDir}/toolchain.cmake",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "base"
+      }
     },
-    "configurePresets": [
-      {
-        "name": "project",
-        "displayName": "Configure wifi_gspi_merged",
-        "generator": "Ninja Multi-Config",
-        "binaryDir": "${sourceDir}/build",
-        "toolchainFile": "${sourceDir}/toolchain.cmake",
-        "cacheVariables": {
-          "CMAKE_CONFIGURATION_TYPES": "base"
+    {
+      "name": "tx-clean-port",
+      "displayName": "Configure SiW917 ELRS TX clean upstream port",
+      "inherits": "project",
+      "binaryDir": "${sourceDir}/build-tx-clean-port",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "base",
+        "SIW917_ELRS_TARGET_TX": "ON",
+        "SIW917_ELRS_CRSF_BENCH_2WIRE": "ON",
+        "SIW917_ELRS_TX_PC_BENCH": "OFF",
+        "SIW917_ELRS_USE_UPSTREAM_TX_MAIN": "ON",
+        "SIW917_ELRS_UPSTREAM_DIR": "${sourceDir}/../upstream_expresslrs_master/src"
+      }
+    },
+    {
+      "name": "tx-gemini-b0",
+      "displayName": "Gemini RX/TX B0 board: ELRS/mLRS transmitter (LR2021)",
+      "inherits": "project",
+      "binaryDir": "${sourceDir}/build-tx-gemini-b0",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "base",
+        "SIW917_ELRS_TARGET_TX": "ON",
+        "SIW917_ELRS_CRSF_BENCH_2WIRE": "ON",
+        "SIW917_ELRS_TX_PC_BENCH": "OFF",
+        "SIW917_ELRS_USE_UPSTREAM_TX_MAIN": "ON",
+        "SIW917_ELRS_UPSTREAM_DIR": "${sourceDir}/../upstream_expresslrs_master/src",
+        "SIW917_ELRS_RADIO_LR2021": "ON",
+        "SIW917_BOARD": "gemini_b0",
+        "ELRS_LR2021_EXTERNAL_TCXO": "ON",
+        "ELRS_LR2021_TCXO_STARTUP_MS": "10"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "default_config",
+      "displayName": "Build wifi_gspi_merged",
+      "configurePreset": "project",
+      "configuration": "base",
+      "targets": [
+        "wifi_gspi_merged"
+      ]
+    },
+    {
+      "name": "tx-clean-port",
+      "displayName": "Build SiW917 ELRS TX clean upstream port",
+      "configurePreset": "tx-clean-port",
+      "configuration": "base",
+      "targets": [
+        "wifi_gspi_merged"
+      ]
+    },
+    {
+      "name": "tx-gemini-b0",
+      "displayName": "Build Gemini RX/TX B0 transmitter",
+      "configurePreset": "tx-gemini-b0",
+      "configuration": "base",
+      "targets": [
+        "wifi_gspi_merged"
+      ]
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "project",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "project"
+        },
+        {
+          "type": "build",
+          "name": "default_config"
         }
-      },
-      {
-        "name": "tx-clean-port",
-        "displayName": "Configure SiW917 ELRS TX clean upstream port",
-        "inherits": "project",
-        "binaryDir": "${sourceDir}/build-tx-clean-port",
-        "cacheVariables": {
-          "CMAKE_CONFIGURATION_TYPES": "base",
-          "SIW917_ELRS_TARGET_TX": "ON",
-          "SIW917_ELRS_CRSF_BENCH_2WIRE": "ON",
-          "SIW917_ELRS_TX_PC_BENCH": "OFF",
-          "SIW917_ELRS_USE_UPSTREAM_TX_MAIN": "ON",
-          "SIW917_ELRS_UPSTREAM_DIR": "${sourceDir}/../upstream_expresslrs_master/src"
+      ]
+    },
+    {
+      "name": "tx-clean-port",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "tx-clean-port"
+        },
+        {
+          "type": "build",
+          "name": "tx-clean-port"
         }
-      }
-    ],
-    "buildPresets": [
-      {
-        "name": "default_config",
-        "displayName": "Build wifi_gspi_merged",
-        "configurePreset": "project",
-        "configuration": "base",
-        "targets": ["wifi_gspi_merged"]
-      },
-      {
-        "name": "tx-clean-port",
-        "displayName": "Build SiW917 ELRS TX clean upstream port",
-        "configurePreset": "tx-clean-port",
-        "configuration": "base",
-        "targets": ["wifi_gspi_merged"]
-      }
-    ],
-    "workflowPresets": [
-      {
-        "name": "project",
-        "steps": [
-          {"type": "configure", "name": "project"},
-          {"type": "build", "name": "default_config"}
-        ]
-      },
-      {
-        "name": "tx-clean-port",
-        "steps": [
-          {"type": "configure", "name": "tx-clean-port"},
-          {"type": "build", "name": "tx-clean-port"}
-        ]
-      }
-    ]
-  }
+      ]
+    },
+    {
+      "name": "tx-gemini-b0",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "tx-gemini-b0"
+        },
+        {
+          "type": "build",
+          "name": "tx-gemini-b0"
+        }
+      ]
+    }
+  ]
+}

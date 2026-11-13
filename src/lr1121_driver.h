@@ -21,6 +21,11 @@
  * - GPIO_12: DIO9 (LR1121 IRQ line routed into ELRS "DIO1" path)
  */
 
+/* LR2021 radio builds use the dual-radio transport in lr2021_radio/. */
+#if defined(SIW917_ELRS_RADIO_LR2021) && SIW917_ELRS_RADIO_LR2021
+#include "lr2021_radio/lr1121_driver.h"
+#else
+
 #ifndef LR1121_DRIVER_H
 #define LR1121_DRIVER_H
 
@@ -781,3 +786,4 @@ uint32_t lr1121_dio1_get_isr_count(void);
 #endif
 
 #endif /* LR1121_DRIVER_H */
+#endif /* SIW917_ELRS_RADIO_LR2021 */

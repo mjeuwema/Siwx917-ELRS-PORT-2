@@ -1132,6 +1132,12 @@ static bool announcing() {
 #endif
 
 static void calib_image_for_freq(uint32_t freq) {
+#if defined(SIW917_ELRS_RADIO_LR2021) && SIW917_ELRS_RADIO_LR2021
+  // LR20xx has no CalibImage; the LR1121 helper would send an LR11xx opcode.
+  // Radio.Config() has already run LR20xx CalibFE for this band.
+  (void)freq;
+  return;
+#endif
   uint32_t lo;
   uint32_t hi;
   if (freq >= 1000000000UL) {
