@@ -20,6 +20,7 @@
 #include "mlrs_key_web.h"
 
 #include "mlrs_ota.h"
+#include "mlrs_key_store.h"
 #include "sl_http_server.h"
 
 #include <stdbool.h>
@@ -61,6 +62,36 @@ static const char *peer_tag(uint8_t peer) {
   return peer == MLRS_KEY_PEER_MATCH      ? "match"
          : peer == MLRS_KEY_PEER_MISMATCH ? "mismatch"
                                           : "unknown";
+}
+
+static const char *storage_name(void) {
+  switch (mlrs_key_store_protection()) {
+  case MLRS_KEY_STORE_CHIP_LOCKED:
+    return "locked to this chip (PUF key code; no copy in flash)";
+  case MLRS_KEY_STORE_LOCKED_UNREADABLE:
+    return "<b>locked to a chip that is not this one, or the PUF did not "
+           "start: install the key again</b>";
+  case MLRS_KEY_STORE_PLAIN:
+    return mlrs_key_store_puf_available()
+               ? "in flash in clear (will move to the PUF on next use)"
+               : "in flash in clear: this chip has no PUF activation code "
+                 "(Simplicity Commander: manufacturing init)";
+  default:
+    return "no key stored";
+  }
+}
+
+static const char *storage_tag(void) {
+  switch (mlrs_key_store_protection()) {
+  case MLRS_KEY_STORE_CHIP_LOCKED:
+    return "chip-locked";
+  case MLRS_KEY_STORE_LOCKED_UNREADABLE:
+    return "unreadable";
+  case MLRS_KEY_STORE_PLAIN:
+    return "plain";
+  default:
+    return "empty";
+  }
 }
 
 static int hex_val(char c) {
@@ -159,7 +190,8 @@ static int render_page(const char *notice) {
       "max-width:640px}code{font-size:1.1em;word-break:break-all}"
       "textarea{width:100%%}form{margin:12px 0}.n{padding:8px;"
       "background:#eef}</style></head><body><h2>mLRS encryption key</h2>%s"
-      "<p>Key ID: <code>%s</code><br>Source: %s<br>Last TX check: %s%s</p>"
+      "<p>Key ID: <code>%s</code><br>Source: %s<br>Stored: %s<br>"
+      "Last TX check: %s%s</p>"
       "<p>The key never goes over the radio link. Give both radios the same "
       "key here; the TX sends only this key ID, and the receiver stays on "
       "ELRS if the IDs differ.</p>"
@@ -172,7 +204,7 @@ static int render_page(const char *notice) {
       "<button>Remove the installed key</button> (falls back to the bind "
       "phrase)</form></body></html>",
       notice != NULL ? notice : "", id_hex, source_name(source),
-      peer_tag(peer),
+      storage_name(), peer_tag(peer),
       mlrs_ota_is_active() ? "<br><b>mLRS is running: switch to ELRS to "
                              "change the key.</b>"
                            : "");
@@ -188,9 +220,9 @@ sl_status_t mlrs_key_web_handle_json(sl_http_server_t *handle,
   mlrs_ota_get_key_info(id, &source, &peer);
   key_hex(id, sizeof(id), id_hex);
   snprintf(g_page, sizeof(g_page),
-           "{\"key_id\":\"%s\",\"source\":\"%s\",\"peer\":\"%s\","
-           "\"active\":%s}",
-           id_hex, source_tag(source), peer_tag(peer),
+           "{\"key_id\":\"%s\",\"source\":\"%s\",\"storage\":\"%s\","
+           "\"peer\":\"%s\",\"active\":%s}",
+           id_hex, source_tag(source), storage_tag(), peer_tag(peer),
            mlrs_ota_is_active() ? "true" : "false");
   return key_page_send(handle, SL_HTTP_CONTENT_TYPE_APPLICATION_JSON, g_page);
 }

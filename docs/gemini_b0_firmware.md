@@ -218,3 +218,38 @@ same key provisioning later; not done.
 - TX `src/elrs_cpp/hal/hardware.h` follows the board: on Gemini B0 it gives
   IRQ GPIO_46, radio 2 on 50/51/47/49, `isDualRadio()` true, LEDs, button and
   UART1 6/7, matching `siw917_upstream_target.h`.
+
+## Chip-locked mLRS key (2026-11-13)
+
+The mLRS key used to sit in flash in clear (NVM3 object 5), so a flash dump
+gave it away. When the SiWx917 PUF is available it is now stored only as a
+PUF key code (`sl_si91x_puf_set_key_req`, NVM3 object 8): the code opens only
+on this chip, and the key is rebuilt in RAM when needed
+(`sl_si91x_puf_get_key_req`). `src/mlrs_key_store.c` does this behind the
+existing `elrs_config_*_mlrs_secret()` calls, so nothing else changed.
+
+- **Needs the PUF activation code**, written once per chip:
+  `commander manufacturing init --mbr ta_mbr_<OPN>.bin` (WiseConnect PUF
+  docs). Without it the key stays in clear as before, and `/mlrs-key` says so.
+  Whether Ezurio ships Veda modules with it is not known; check one board.
+- **Migration:** a key in clear is moved to a key code the first time it is
+  read and the plain object is deleted. NVM3 marks it deleted; the bytes stay
+  in flash until NVM3 reuses that page, so a key that was ever stored in clear
+  should be replaced (`/mlrs-key` -> Generate) to be sure no copy remains.
+- **Moved flash image:** a key code from another chip does not open; the page
+  shows "locked to a chip that is not this one" and the radio has no key
+  until one is installed again. Nothing falls back to a plain copy.
+- **No silent weak key:** in that state mLRS refuses to start and the transmit
+  gate holds, instead of falling back to the UID-only key (frames sealed with
+  it could be read by anyone who knows the UID). The same happens if the PUF
+  has not started yet; the next mLRS start tries again.
+- `/mlrs-key` shows the storage state; `/mlrs-key.json` has `"storage"`:
+  `chip-locked`, `plain`, `unreadable` or `empty`.
+
+- Build: the SDK PUF driver is compiled in and `SLI_PUF_ENABLE` is defined
+  for every SDK source, as the SDK's `sl_si91x_puf` component does. It also
+  enlarges the SDK's common command buffer from 100 to 1600 bytes.
+
+Host test: `tests/mlrs_key_store/run.cmd` (model PUF and NVM3). The real PUF
+calls (start, set/get key, behaviour of a key code on another chip) are
+checked only on hardware.

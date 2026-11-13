@@ -67,12 +67,14 @@ if(EXISTS "${SIW917_GCM_SRC}")
         "${SIW917_CRYPTO_DIR}/hmac/src/sl_si91x_hmac.c"
         "${SIW917_CRYPTO_DIR}/trng/src/sl_si91x_trng.c"
         "${SIW917_CRYPTO_DIR}/wrap/src/sl_si91x_wrap.c"
+        "${SIW917_CRYPTO_DIR}/puf/src/sl_si91x_puf.c"
     )
     target_include_directories(slc PUBLIC
         "${SIW917_CRYPTO_DIR}/gcm/inc"
         "${SIW917_CRYPTO_DIR}/hmac/inc"
         "${SIW917_CRYPTO_DIR}/trng/inc"
         "${SIW917_CRYPTO_DIR}/wrap/inc"
+        "${SIW917_CRYPTO_DIR}/puf/inc"
         "${SIW917_CRYPTO_DIR}/wrap/config"
         "${SIW917_CRYPTO_DIR}/inc"
     )
@@ -81,6 +83,10 @@ if(EXISTS "${SIW917_GCM_SRC}")
         MLRS_HAVE_SI91X_HMAC=1
         MLRS_HAVE_SI91X_TRNG=1
         MLRS_HAVE_SI91X_WRAP=1
+        MLRS_HAVE_SI91X_PUF=1
+        # As the SDK sl_si91x_puf component does; changes an SDK driver struct,
+        # so it must reach every slc source (PUBLIC).
+        SLI_PUF_ENABLE
     )
 endif()
 
@@ -1010,6 +1016,8 @@ add_executable(wifi_gspi_merged
 
 # mLRS key provisioning page (served by wifi_http_test.c's server)
 target_sources(wifi_gspi_merged PRIVATE "../src/mlrs_key_web.c")
+# Chip-locked key storage, called from elrs_config.c (slc target)
+target_sources(slc PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src/mlrs_key_store.c")
 
 # Get the include directories from slc and apply them to our executable
 # This is needed because C++ source files need SDK headers during compilation

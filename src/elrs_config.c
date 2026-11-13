@@ -22,6 +22,7 @@
 /* NVM3 includes */
 #include "nvm3.h"
 #include "nvm3_default.h"
+#include "mlrs_key_store.h"
 
 /* MD5 for binding phrase to UID conversion
  * Citation: ExpressLRS uses MD5 hash of binding phrase, first 6 bytes = UID
@@ -547,44 +548,13 @@ int elrs_config_get_uid(uint8_t uid_out[6])
 
 int elrs_config_get_mlrs_secret(uint8_t out[MLRS_CONFIG_SECRET_LEN])
 {
-  uint32_t obj_type = 0;
-  size_t obj_len = 0;
-  if (out == NULL) {
-    return -1;
-  }
-  if (nvm3_getObjectInfo(nvm3_defaultHandle, NVM3_KEY_MLRS_SECRET, &obj_type,
-                         &obj_len) != ECODE_NVM3_OK ||
-      obj_len != MLRS_CONFIG_SECRET_LEN) {
-    return -1;
-  }
-  if (nvm3_readData(nvm3_defaultHandle, NVM3_KEY_MLRS_SECRET, out,
-                    MLRS_CONFIG_SECRET_LEN) != ECODE_NVM3_OK) {
-    return -1;
-  }
-  uint8_t acc = 0;
-  for (size_t i = 0; i < MLRS_CONFIG_SECRET_LEN; ++i) {
-    acc |= out[i];
-  }
-  return acc != 0 ? 0 : -1;
+  /* PUF key code when available, else plain (mlrs_key_store.c). */
+  return mlrs_key_store_get(out);
 }
 
 int elrs_config_set_mlrs_secret(const uint8_t in[MLRS_CONFIG_SECRET_LEN])
 {
-  uint8_t acc = 0;
-  if (in == NULL) {
-    return -1;
-  }
-  for (size_t i = 0; i < MLRS_CONFIG_SECRET_LEN; ++i) {
-    acc |= in[i];
-  }
-  if (acc == 0) {
-    return -1;
-  }
-  if (nvm3_writeData(nvm3_defaultHandle, NVM3_KEY_MLRS_SECRET, in,
-                     MLRS_CONFIG_SECRET_LEN) != ECODE_NVM3_OK) {
-    return -1;
-  }
-  return 0;
+  return mlrs_key_store_set(in);
 }
 
 int elrs_config_get_mlrs_key_source(uint8_t *out)
@@ -615,12 +585,7 @@ int elrs_config_set_mlrs_key_source(uint8_t source)
 
 int elrs_config_clear_mlrs_secret(void)
 {
-  Ecode_t status =
-      nvm3_deleteObject(nvm3_defaultHandle, NVM3_KEY_MLRS_SECRET);
-  if (status != ECODE_NVM3_OK && status != ECODE_NVM3_ERR_KEY_NOT_FOUND) {
-    return -1;
-  }
-  return 0;
+  return mlrs_key_store_clear();
 }
 
 int elrs_config_set_bind_phrase(const char *phrase)
