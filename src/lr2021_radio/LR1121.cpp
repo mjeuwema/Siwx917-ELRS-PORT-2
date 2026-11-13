@@ -37,6 +37,11 @@ siw917Lr2021DioEdgeSequence(SX12XX_Radio_Number_t radioNumber) {
 
 LR1121Hal hal;
 LR1121Driver *LR1121Driver::instance = NULL;
+#if defined(TARGET_TX)
+// TX recovery counters (read with a debugger or a diagnostics hook).
+volatile uint32_t siw917_tx_done_recovered = 0;
+volatile uint32_t siw917_tx_start_failed = 0;
+#endif
 extern "C" volatile bool siw917_lr2021_config_active; // LR1121_hal.cpp
 extern RXtimerState_e RXtimerState;
 
@@ -2041,6 +2046,17 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
     const SX12XX_Radio_Number_t radioNumber) {
   transmittingRadio = radioNumber;
 #if defined(TARGET_TX)
+  // TX_DONE watchdog. Upstream tx_main sends once per slot and needs TX_DONE
+  // to clear busyTransmitting and hop (it also spins on busyTransmitting). If
+  // the previous transmission never reported done (missed DIO edge, command
+  // lost on the bus), finish it now so the slot schedule stays intact.
+  if (txInProgress) {
+    ++siw917_tx_done_recovered;
+    ClearIrqStatus(SX12XX_Radio_All);
+    TXnbISR();
+  }
+#endif
+#if defined(TARGET_TX)
   // Upstream commits pending power in TXnbISR(); this port moved that out of
   // TX_DONE (see TXnbISR) and the RX commits before its own telemetry TX.
   // Upstream tx_main has no such call, so without this, Lua/dynamic power
@@ -2204,6 +2220,12 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
   lastTxStartSuccessful = txCommandsOk;
   if (!txCommandsOk) {
     txInProgress = false;
+#if defined(TARGET_TX)
+    // Nothing went on air, so no TX_DONE will come: complete the slot now so
+    // upstream clears busyTransmitting and hops on schedule (packet lost).
+    ++siw917_tx_start_failed;
+    TXdoneCallback();
+#endif
   }
 #ifdef DEBUG_LLCC68_OTA_TIMING
   beginTX = micros();

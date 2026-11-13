@@ -27,6 +27,10 @@ typedef struct {
 
 bool mlrs_gcm_selftest(void);
 const char *mlrs_gcm_backend_name(void);
+/* 4-byte identifier of the key derived from (uid, secret): lets two radios
+ * compare keys over RF without revealing them (HKDF label "mLRS-R2/keyid"). */
+void mlrs_gcm_key_id(const uint8_t uid[6],
+                     const uint8_t secret[MLRS_GCM_SECRET_LEN], uint8_t id[4]);
 bool mlrs_gcm_random(uint8_t *out, size_t len);
 void mlrs_gcm_derive(const uint8_t uid[6],
                      const uint8_t secret[MLRS_GCM_SECRET_LEN],

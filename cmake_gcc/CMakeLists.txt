@@ -1008,6 +1008,9 @@ add_executable(wifi_gspi_merged
 # Include directories for ELRS
 #=============================================================================
 
+# mLRS key provisioning page (served by wifi_http_test.c's server)
+target_sources(wifi_gspi_merged PRIVATE "../src/mlrs_key_web.c")
+
 # Get the include directories from slc and apply them to our executable
 # This is needed because C++ source files need SDK headers during compilation
 get_target_property(SLC_INCLUDE_DIRS slc INTERFACE_INCLUDE_DIRECTORIES)

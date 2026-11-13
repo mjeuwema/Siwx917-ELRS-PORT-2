@@ -605,6 +605,18 @@ void mlrs_gcm_derive(const uint8_t uid[6],
   memset(k_dn, 0, sizeof(k_dn));
 }
 
+void mlrs_gcm_key_id(const uint8_t uid[6],
+                     const uint8_t secret[MLRS_GCM_SECRET_LEN], uint8_t id[4]) {
+  uint8_t ikm[6 + MLRS_GCM_SECRET_LEN];
+  uint8_t out[32];
+  memcpy(ikm, uid, 6);
+  memcpy(ikm + 6, secret, MLRS_GCM_SECRET_LEN);
+  hkdf_sha256(ikm, sizeof(ikm), "mLRS-R2/keyid", out, sizeof(out));
+  memcpy(id, out, 4);
+  memset(ikm, 0, sizeof(ikm));
+  memset(out, 0, sizeof(out));
+}
+
 bool mlrs_gcm_random(uint8_t *out, size_t len) {
   if (out == nullptr || len == 0) {
     return false;

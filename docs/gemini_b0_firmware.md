@@ -122,14 +122,7 @@ Fixed, both roles unless noted:
 
 Not fixed (need a design decision or hardware to test):
 
-- Flash writes (`elrs_config_save`, osDelay 50) from inside mLRS uplink processing; the next uplink can overwrite the frame being parsed.
-- TX: a failed TX start or lost TX_DONE has no recovery (upstream relies on TX_DONE to hop); the RX has a watchdog, the TX does not.
 - RX first SYNC heard by both radios can be processed twice in task context, rewinding the nonce one slot.
-- mLRS TX dynamic power and printf run in radio IRQ context.
-- `notify_rx_protocol` sends the 32-byte mLRS secret in clear over the ELRS link; with bind-phrase binding the key strength is that of the phrase.
-- WiFi `/lr1121.json` and the LR1121 firmware upload path run LR1121 commands on an LR2021 (WiFi mode only).
-- MAVLinkX encoding of message IDs >= 65536 does not round-trip (no common message uses them).
-- RX keeps skipping packet status in its hot path (its existing timing choice), so the RX reports no uplink RSSI/SNR.
 
 ## mLRS GCM counters (2026-11-12)
 
@@ -159,3 +152,54 @@ Host test: `tests/mlrs_gcm_counter/run.cmd` (MSVC). It extracts the code from
 `src/mlrs_ota` and checks IV compatibility, uniqueness and durability across
 power cuts with renewals, held TX on failed saves, rollover estimation,
 replay rejection and exhaustion. Passes on both branches.
+
+## mLRS key over WiFi only, and the last review items (2026-11-12)
+
+**Key provisioning.** The mLRS AES key used to be sent in clear over the ELRS
+link each time the TX switched the receiver to mLRS. It never goes over RF now.
+
+- Each radio serves `http://<radio>/mlrs-key` in WiFi mode (on the TX, any
+  time mLRS is not running). It shows the key ID, where the key came from, and
+  the result of the last check against the TX, and offers three actions:
+  generate a random key (hardware RNG; shown once, to enter on the other
+  radio), install a 64-hex key, or remove the installed key (falls back to the
+  bind phrase). `/mlrs-key.json` returns the same status.
+- Over RF the TX sends only a 4-byte key ID (HKDF of UID and key, label
+  `mLRS-R2/keyid`). The receiver stays on ELRS when the IDs differ and ignores
+  a key that older TX firmware sends.
+- Key sources: provisioned, bind phrase, legacy (stored by older firmware),
+  none (UID only, weak). A bind-phrase change keeps a provisioned key. The TX
+  no longer generates a key on its own.
+- Provision with nobody else on the radio's WiFi network: the page and the
+  generated key travel over that network.
+
+To set up a pair: put both radios in WiFi mode, open `/mlrs-key` on the TX,
+press "Generate", copy the key, open `/mlrs-key` on the receiver, paste it,
+press "Install". Both pages should then show the same key ID.
+
+**Also fixed:**
+
+- RX reports uplink RSSI/SNR again: packet status is read at most every
+  `SIW917_ELRS_LR2021_PACKET_STATUS_MIN_US` (20 ms) instead of never; the TX's
+  dynamic power and linkstats had been getting 0 dBm / 0 dB.
+- mLRS RX parses each uplink from a snapshot, so a config save inside the
+  parse (MBridge parameter, bind) can no longer let the next uplink overwrite
+  it.
+- LR2021 TX: a failed TX start completes the slot at once, and a TX_DONE that
+  never arrives is finished at the next slot (upstream spins on
+  `busyTransmitting` and only TX_DONE clears it).
+- mLRS TX dynamic power runs from the task loop, once per miss, not from the
+  radio IRQ.
+- TX MAV component acts only on frames with a valid MAVLink CRC.
+- WiFi radio-firmware endpoints (`/lr1121.json`, `/lr1121`, `/lr1121b64`)
+  answer 501 on LR2021 builds instead of resetting the radio.
+- MAVLinkX writes all three bytes of 24-bit message IDs.
+
+Host tests: `tests/mlrs_gcm_counter/run.cmd` and `tests/mlrs_key_web/run.cmd`
+(MSVC), both pass on both branches.
+
+Still open (need hardware): the first SYNC heard by both radios can be
+processed twice; in Gemini the first TX_DONE re-arms both radios; the fast
+TX_DONE path takes any fresh DIO edge as TX_DONE; front-end calibration uses
+FCC915 words in other sub-GHz domains. The BLE companion app could carry the
+same key provisioning later; not done.

@@ -27,6 +27,7 @@
 #include "sl_wifi.h"
 #include "sl_net_wifi_types.h"
 #include "sl_http_server.h"
+#include "mlrs_key_web.h"
 #include "sl_utility.h"
 #include "sl_wifi_callback_framework.h"
 
@@ -1539,6 +1540,28 @@ static sl_status_t handle_sethome(sl_http_server_t *handle, sl_http_server_reque
  *   POST /lr1121      - Firmware upload (X-FileSize header, multipart body)
  ******************************************************************************/
 
+#if defined(SIW917_ELRS_RADIO_LR2021) && SIW917_ELRS_RADIO_LR2021
+/* The LR2021 takes its patch (PRAM) from this firmware at every boot. The
+ * LR1121 status/update handlers below reset the chip (dropping the patch) and
+ * send LR11xx opcodes that mean something else on an LR2021. */
+static sl_status_t lr2021_radio_fw_unsupported(sl_http_server_t *handle)
+{
+  static const char msg[] =
+      "{\"status\":\"error\",\"msg\":\"Not available on LR2021 radios: "
+      "the radio patch is part of this firmware\"}";
+  sl_http_server_response_t response = { 0 };
+  response.response_code        = SL_HTTP_RESPONSE_NOT_IMPLEMENTED;
+  response.content_type         = SL_HTTP_CONTENT_TYPE_APPLICATION_JSON;
+  response.data                 = (uint8_t *)msg;
+  response.current_data_length  = sizeof(msg) - 1;
+  response.expected_data_length = sizeof(msg) - 1;
+  return sl_http_server_send_response(handle, &response);
+}
+#define LR2021_RADIO_FW_GUARD(handle_) return lr2021_radio_fw_unsupported(handle_)
+#else
+#define LR2021_RADIO_FW_GUARD(handle_) (void)0
+#endif
+
 /**
  * @brief Handler for GET /lr1121.json endpoint
  * 
@@ -1551,6 +1574,7 @@ static sl_status_t handle_sethome(sl_http_server_t *handle, sl_http_server_reque
  */
 static sl_status_t handle_lr1121_status(sl_http_server_t *handle, sl_http_server_request_t *req)
 {
+  LR2021_RADIO_FW_GUARD(handle);
   (void)req; /* Unused - GET request needs no body/headers */
   
   sl_http_server_response_t response = { 0 };
@@ -1640,6 +1664,7 @@ send_response:
  */
 static sl_status_t handle_lr1121_upload(sl_http_server_t *handle, sl_http_server_request_t *req)
 {
+  LR2021_RADIO_FW_GUARD(handle);
   sl_http_server_response_t response = { 0 };
   sl_http_header_t headers[4] = {
     { .key = "Content-Type",              .value = "application/json" },
@@ -2077,6 +2102,7 @@ static sl_status_t handle_upload_page(sl_http_server_t *handle, sl_http_server_r
  */
 static sl_status_t handle_lr1121_upload_base64(sl_http_server_t *handle, sl_http_server_request_t *req)
 {
+  LR2021_RADIO_FW_GUARD(handle);
   sl_http_server_response_t response = { 0 };
   sl_http_header_t headers[4] = {
     { .key = "Content-Type",              .value = "application/json" },
@@ -2649,6 +2675,9 @@ static sl_http_server_handler_t http_handlers[] = {
   { .uri = "/options.json",  .handler = handle_options },
   { .uri = "/hardware.json", .handler = handle_hardware },
   { .uri = "/sethome",       .handler = handle_sethome },
+  /* mLRS key provisioning (the key never goes over RF) */
+  { .uri = "/mlrs-key",      .handler = mlrs_key_web_handle },
+  { .uri = "/mlrs-key.json", .handler = mlrs_key_web_handle_json },
   
   /* LR1121 Firmware OTA endpoints 
    * Citation: ExpressLRS lr1121.cpp - addLR1121Handlers()

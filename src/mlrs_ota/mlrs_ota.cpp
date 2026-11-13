@@ -5,6 +5,7 @@
 #include "mlrs_mavlinkx.h"
 
 #include "Arduino.h"
+#include "em_device.h" /* CMSIS primask */
 #include "FHSS.h"
 #include "siw917_elrs_timing.h"
 #include "LR1121.h"
@@ -765,14 +766,100 @@ static void load_or_make_secret() {
     g_secret_ok = 1;
     return;
   }
-#if MLRS_OTA_IS_TX
-  if (mlrs_gcm_random(g_secret, sizeof(g_secret)) &&
-      elrs_config_set_mlrs_secret(g_secret) == 0) {
-    (void)elrs_config_save();
-    g_secret_ok = 1;
-    printf("[mLRS] generated TRNG bind secret\n");
+  /* No silent key generation: a key made here could only reach the other
+   * radio over RF. Keys come from WiFi provisioning or the bind phrase. */
+}
+
+static uint8_t g_key_peer_state = MLRS_KEY_PEER_UNKNOWN;
+static constexpr uint8_t MLRS_KEY_ID_TAG = 'K';
+
+/* Reads the stored key into a local buffer: the web page calls this from the
+ * HTTP task, so it must not touch g_secret, which the ELRS task uses. A
+ * missing key counts as zeros, as in derive_crypto_from_uid(). */
+static bool current_key_id(uint8_t id[4]) {
+  uint8_t secret[MLRS_GCM_SECRET_LEN] = {};
+  const bool have = elrs_config_get_mlrs_secret(secret) == 0;
+  if (!have) {
+    memset(secret, 0, sizeof(secret));
   }
-#endif
+  mlrs_gcm_key_id(UID, secret, id);
+  memset(secret, 0, sizeof(secret));
+  return have;
+}
+
+extern "C" void mlrs_ota_get_key_info(uint8_t id[4], uint8_t *source,
+                                      uint8_t *peer) {
+  uint8_t tmp[4];
+  const bool have = current_key_id(id != nullptr ? id : tmp);
+  if (source != nullptr) {
+    uint8_t s = MLRS_KEY_SOURCE_NONE;
+    if (elrs_config_get_mlrs_key_source(&s) != 0) {
+      s = have ? MLRS_KEY_SOURCE_LEGACY : MLRS_KEY_SOURCE_NONE;
+    } else if (!have) {
+      s = MLRS_KEY_SOURCE_NONE;
+    }
+    *source = s;
+  }
+  if (peer != nullptr) {
+    *peer = g_key_peer_state;
+  }
+}
+
+static int store_key(const uint8_t key[MLRS_GCM_SECRET_LEN], uint8_t source) {
+  if (g_active) {
+    return -2;
+  }
+  if (elrs_config_set_mlrs_secret(key) != 0 ||
+      elrs_config_set_mlrs_key_source(source) != 0) {
+    return -1;
+  }
+  mlrs_ota_reset_replay_window(); /* caller saves the config */
+  g_key_peer_state = MLRS_KEY_PEER_UNKNOWN;
+  load_or_make_secret();
+  return 0;
+}
+
+extern "C" int mlrs_ota_install_key(const uint8_t key[MLRS_KEY_LEN]) {
+  return store_key(key, MLRS_KEY_SOURCE_PROVISIONED);
+}
+
+extern "C" int mlrs_ota_generate_key(uint8_t key_out[MLRS_KEY_LEN]) {
+  if (g_active) {
+    return -2;
+  }
+  uint8_t k[MLRS_GCM_SECRET_LEN];
+  if (!mlrs_gcm_random(k, sizeof(k))) {
+    return -1;
+  }
+  const int rc = store_key(k, MLRS_KEY_SOURCE_PROVISIONED);
+  if (rc == 0 && key_out != nullptr) {
+    memcpy(key_out, k, sizeof(k));
+  }
+  memset(k, 0, sizeof(k));
+  return rc;
+}
+
+extern "C" int mlrs_ota_remove_key(void) {
+  if (g_active) {
+    return -2;
+  }
+  uint8_t k[MLRS_GCM_SECRET_LEN];
+  int rc;
+  if (mlrs_bind_phrase_secret(k)) {
+    rc = store_key(k, MLRS_KEY_SOURCE_PHRASE);
+  } else {
+    rc = (elrs_config_clear_mlrs_secret() == 0 &&
+          elrs_config_set_mlrs_key_source(MLRS_KEY_SOURCE_NONE) == 0)
+             ? 0
+             : -1;
+    if (rc == 0) {
+      mlrs_ota_reset_replay_window();
+      g_key_peer_state = MLRS_KEY_PEER_UNKNOWN;
+      load_or_make_secret();
+    }
+  }
+  memset(k, 0, sizeof(k));
+  return rc;
 }
 
 static void derive_crypto_from_uid() {
@@ -2103,6 +2190,12 @@ static void note_valid_rx() {
   }
 }
 
+#if MLRS_OTA_IS_TX
+/* Misses are noted from the radio IRQ; mlrs_dynpower_on_event() can change
+ * power and printf, so the task loop runs it once per queued miss. */
+static volatile uint8_t g_dyn_miss_pending = 0;
+#endif
+
 static void note_missed_rx() {
 #if MLRS_OTA_IS_TX
   if (g_connected && g_dl_miss_run < 255) {
@@ -2114,7 +2207,9 @@ static void note_missed_rx() {
   }
   g_lq = (uint8_t)((g_valid_window > 100) ? 100 : g_valid_window);
 #if MLRS_OTA_IS_TX
-  mlrs_dynpower_on_event(false, g_lq, 0);
+  if (g_dyn_miss_pending < 255U) {
+    ++g_dyn_miss_pending;
+  }
 #endif
   /* LQ only. Declaring lost from the timer tock races millis() against
    * the last CRC and flaps connected while the RF path is still fine. */
@@ -2398,7 +2493,7 @@ static void mlrs_tx_process_downlink() {
 }
 
 static void notify_rx_protocol(uint8_t protocol) {
-  static uint8_t payload[4 + MLRS_GCM_SECRET_LEN];
+  static uint8_t payload[4 + 1 + 4];
   memset(payload, 0, sizeof(payload));
   payload[0] = MSP_ELRS_SET_AIR_PROTOCOL;
   payload[1] = protocol;
@@ -2406,11 +2501,11 @@ static void notify_rx_protocol(uint8_t protocol) {
   payload[3] = sanitize_band(g_band);
   uint8_t n = 4;
   if (protocol == ELRS_AIR_PROTOCOL_MLRS) {
-    load_or_make_secret();
-    if (g_secret_ok) {
-      memcpy(payload + 4, g_secret, MLRS_GCM_SECRET_LEN);
-      n = (uint8_t)(4 + MLRS_GCM_SECRET_LEN);
-    }
+    /* The key itself never goes over RF (it used to be sent here in clear).
+     * Send its ID so the RX can refuse a switch it could not decrypt. */
+    payload[4] = MLRS_KEY_ID_TAG;
+    current_key_id(payload + 5);
+    n = (uint8_t)(4 + 1 + 4);
   }
   DataUlSender.SetDataToTransmit(payload, n);
 }
@@ -2814,7 +2909,17 @@ static void mlrs_rx_apply_mbridge(const uint8_t *f, uint8_t n) {
 }
 
 static void mlrs_rx_process_uplink() {
-  const uint8_t fail = open_tx_gcm(&g_tx_frame);
+  /* Work on a snapshot. deliver() can save config (MBridge params, bind:
+   * ~50 ms), and the next uplink's RX_DONE then overwrote g_tx_frame while
+   * its mux items were still being parsed. */
+  tTxFrame frame;
+  {
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    memcpy(&frame, &g_tx_frame, sizeof(frame));
+    __set_PRIMASK(primask);
+  }
+  const uint8_t fail = open_tx_gcm(&frame);
   if (fail != 0) {
     g_last_rx_fail = fail;
     ++g_rx_fail;
@@ -2822,70 +2927,70 @@ static void mlrs_rx_process_uplink() {
   }
   ++g_rx_ok;
   note_valid_rx();
-  radio_status_note_rem((uint8_t)g_tx_frame.status.rssi_u7);
-  hop_note((uint8_t)g_tx_frame.status.fhss_index, true);
-  if ((g_tx_frame.status.fhss_index_band != g_band) &&
-      (g_tx_frame.status.fhss_index_band < MLRS_BAND_COUNT)) {
-    g_pending_band = (uint8_t)g_tx_frame.status.fhss_index_band;
+  radio_status_note_rem((uint8_t)frame.status.rssi_u7);
+  hop_note((uint8_t)frame.status.fhss_index, true);
+  if ((frame.status.fhss_index_band != g_band) &&
+      (frame.status.fhss_index_band < MLRS_BAND_COUNT)) {
+    g_pending_band = (uint8_t)frame.status.fhss_index_band;
   }
-  g_last_rx_spare = (uint8_t)g_tx_frame.status.spare;
-  if (g_tx_frame.status.payload_len >= 2 &&
-      g_tx_frame.payload[0] == MLRS_RATE_CMD &&
-      g_tx_frame.payload[1] < MLRS_RATE_COUNT) {
-    g_pending_rate = g_tx_frame.payload[1];
-  } else if (g_tx_frame.status.payload_len >= 3 &&
-             g_tx_frame.payload[0] == MLRS_BAND_CMD) {
-    if (g_tx_frame.payload[1] < MLRS_BAND_COUNT) {
-      g_pending_band = g_tx_frame.payload[1];
+  g_last_rx_spare = (uint8_t)frame.status.spare;
+  if (frame.status.payload_len >= 2 &&
+      frame.payload[0] == MLRS_RATE_CMD &&
+      frame.payload[1] < MLRS_RATE_COUNT) {
+    g_pending_rate = frame.payload[1];
+  } else if (frame.status.payload_len >= 3 &&
+             frame.payload[0] == MLRS_BAND_CMD) {
+    if (frame.payload[1] < MLRS_BAND_COUNT) {
+      g_pending_band = frame.payload[1];
     }
-    if (g_tx_frame.payload[2] < MLRS_RATE_COUNT) {
-      g_pending_rate = g_tx_frame.payload[2];
+    if (frame.payload[2] < MLRS_RATE_COUNT) {
+      g_pending_rate = frame.payload[2];
     }
-  } else if ((g_tx_frame.status.spare != g_rate) &&
-             (g_tx_frame.status.spare < MLRS_RATE_COUNT)) {
-    g_pending_rate = (uint8_t)g_tx_frame.status.spare;
+  } else if ((frame.status.spare != g_rate) &&
+             (frame.status.spare < MLRS_RATE_COUNT)) {
+    g_pending_rate = (uint8_t)frame.status.spare;
   }
   uint16_t rc[16];
-  unpack_tx_rc(&g_tx_frame, rc);
+  unpack_tx_rc(&frame, rc);
   apply_rc_to_elrs(rc);
-  if (g_tx_frame.status.frame_type == FRAME_TYPE_TX_RX_CMD ||
-      (g_tx_frame.status.payload_len == 1 &&
-       g_tx_frame.payload[0] == MLRS_SWITCH_CMD)) {
+  if (frame.status.frame_type == FRAME_TYPE_TX_RX_CMD ||
+      (frame.status.payload_len == 1 &&
+       frame.payload[0] == MLRS_SWITCH_CMD)) {
     if (g_pending_protocol != ELRS_AIR_PROTOCOL_ELRS) {
       printf("[mLRS] rx switch cmd -> ELRS type=%u plen=%u\n",
-             (unsigned)g_tx_frame.status.frame_type,
-             (unsigned)g_tx_frame.status.payload_len);
+             (unsigned)frame.status.frame_type,
+             (unsigned)frame.status.payload_len);
       g_pending_protocol = ELRS_AIR_PROTOCOL_ELRS;
     }
     g_apply_at_ms = millis() + 100;
     g_fhss_follow = false;
-  } else if (g_tx_frame.status.payload_len >= 3 &&
-             g_tx_frame.payload[0] == MLRS_BAND_CMD) {
+  } else if (frame.status.payload_len >= 3 &&
+             frame.payload[0] == MLRS_BAND_CMD) {
     static uint8_t logged_band = 0xFF;
     static uint8_t logged_band_rate = 0xFF;
-    if (logged_band != g_tx_frame.payload[1] ||
-        logged_band_rate != g_tx_frame.payload[2]) {
-      logged_band = g_tx_frame.payload[1];
-      logged_band_rate = g_tx_frame.payload[2];
+    if (logged_band != frame.payload[1] ||
+        logged_band_rate != frame.payload[2]) {
+      logged_band = frame.payload[1];
+      logged_band_rate = frame.payload[2];
       printf("[mLRS] rx band cmd -> %s / %s\n",
-             g_tx_frame.payload[1] == MLRS_BAND_24 ? "2.4GHz" : "915MHz",
-             kRates[sanitize_band(g_tx_frame.payload[1])]
-                   [sanitize_rate(g_tx_frame.payload[2])]
+             frame.payload[1] == MLRS_BAND_24 ? "2.4GHz" : "915MHz",
+             kRates[sanitize_band(frame.payload[1])]
+                   [sanitize_rate(frame.payload[2])]
                        .name);
     }
-  } else if (g_tx_frame.status.payload_len >= 2 &&
-             g_tx_frame.payload[0] == MLRS_RATE_CMD) {
+  } else if (frame.status.payload_len >= 2 &&
+             frame.payload[0] == MLRS_RATE_CMD) {
     static uint8_t logged_rate = 0xFF;
-    if (logged_rate != g_tx_frame.payload[1]) {
-      logged_rate = g_tx_frame.payload[1];
+    if (logged_rate != frame.payload[1]) {
+      logged_rate = frame.payload[1];
       printf("[mLRS] rx rate cmd -> %s spare=%u\n",
-             kRates[sanitize_band(g_band)][sanitize_rate(g_tx_frame.payload[1])]
+             kRates[sanitize_band(g_band)][sanitize_rate(frame.payload[1])]
                  .name,
              (unsigned)g_last_rx_spare);
     }
-  } else if (g_tx_frame.status.payload_len > 0) {
-    const uint8_t *p = g_tx_frame.payload;
-    uint8_t len = (uint8_t)g_tx_frame.status.payload_len;
+  } else if (frame.status.payload_len > 0) {
+    const uint8_t *p = frame.payload;
+    uint8_t len = (uint8_t)frame.status.payload_len;
     if (len > FRAME_TX_PAYLOAD_LEN) {
       len = FRAME_TX_PAYLOAD_LEN;
     }
@@ -3488,6 +3593,15 @@ extern "C" void mlrs_ota_loop(void) {
     mlrs_ctr_service();
   }
 #if MLRS_OTA_IS_TX
+  while (g_dyn_miss_pending != 0U) {
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    --g_dyn_miss_pending;
+    __set_PRIMASK(primask);
+    mlrs_dynpower_on_event(false, g_lq, 0);
+  }
+#endif
+#if MLRS_OTA_IS_TX
   if (!(g_active && g_tx_send_pending)) {
     mlrs_mbridge_poll();
     radio_status_service();
@@ -3768,18 +3882,23 @@ extern "C" bool mlrs_ota_handle_msp(const uint8_t *data, uint8_t len) {
     g_rate = sanitize_rate(data[2]);
     save_rate(g_rate);
   }
-  if (len >= (4 + MLRS_GCM_SECRET_LEN) &&
-      data[1] == ELRS_AIR_PROTOCOL_MLRS) {
-    const bool new_key =
-        memcmp(g_secret, data + 4, MLRS_GCM_SECRET_LEN) != 0 || !g_secret_ok;
-    if (elrs_config_set_mlrs_secret(data + 4) == 0) {
-      if (new_key) {
-        mlrs_ota_reset_replay_window();
+  if (data[1] == ELRS_AIR_PROTOCOL_MLRS) {
+    if (len >= (4 + MLRS_GCM_SECRET_LEN)) {
+      /* Older TX firmware sent the AES key in clear over the ELRS link.
+       * Never take a key from RF: provision it over WiFi (/mlrs-key). */
+      printf("[mLRS] ignored a key sent over RF; provision keys over WiFi\n");
+    } else if (len >= 9 && data[4] == MLRS_KEY_ID_TAG) {
+      uint8_t mine[4];
+      current_key_id(mine);
+      if (memcmp(mine, data + 5, sizeof(mine)) != 0) {
+        g_key_peer_state = MLRS_KEY_PEER_MISMATCH;
+        printf("[mLRS] TX key %02X%02X%02X%02X != ours %02X%02X%02X%02X: "
+               "staying on ELRS\n",
+               data[5], data[6], data[7], data[8], mine[0], mine[1], mine[2],
+               mine[3]);
+        return true;
       }
-      (void)elrs_config_save();
-      memcpy(g_secret, data + 4, MLRS_GCM_SECRET_LEN);
-      g_secret_ok = 1;
-      printf("[mLRS] stored bind secret from TX\n");
+      g_key_peer_state = MLRS_KEY_PEER_MATCH;
     }
   }
   (void)mlrs_ota_set_protocol(data[1]);

@@ -345,6 +345,37 @@ static void handle_frame(uint32_t msgid, const uint8_t *p, uint8_t plen,
   }
 }
 
+/* CRC_EXTRA of the messages this component acts on (MAVLink common.xml). */
+static bool crc_extra_for(uint32_t msgid, uint8_t *extra) {
+  switch (msgid) {
+  case MSG_PARAM_REQUEST_READ: *extra = 214; return true;
+  case MSG_PARAM_REQUEST_LIST: *extra = 159; return true;
+  case MSG_PARAM_SET: *extra = 168; return true;
+  case MSG_COMMAND_INT: *extra = 158; return true;
+  case MSG_COMMAND_LONG: *extra = 152; return true;
+  default: return false;
+  }
+}
+
+/* A corrupted frame must not change a parameter or answer a command. */
+static bool frame_crc_ok(uint32_t msgid, bool v2, uint8_t plen) {
+  uint8_t extra = 0;
+  if (!crc_extra_for(msgid, &extra)) {
+    return false;
+  }
+  const uint16_t hdr = v2 ? 10U : 6U;
+  if ((uint16_t)(hdr + plen + 2U) > g_parse_n) {
+    return false;
+  }
+  uint16_t crc = 0xFFFF;
+  for (uint16_t i = 1; i < (uint16_t)(hdr + plen); ++i) {
+    crc = crc_acc(crc, g_parse[i]);
+  }
+  crc = crc_extra(crc, extra);
+  return g_parse[hdr + plen] == (uint8_t)(crc & 0xFF) &&
+         g_parse[hdr + plen + 1U] == (uint8_t)(crc >> 8);
+}
+
 static void finish_frame(void) {
   if (g_parse_n < 8) {
     g_parse_n = 0;
@@ -384,7 +415,7 @@ static void finish_frame(void) {
     for_me = (tsys == 0 || tsys == MAV_SYSID) &&
              (tcomp == 0 || tcomp == MAV_COMPID);
   }
-  if (g_enabled && for_me) {
+  if (g_enabled && for_me && frame_crc_ok(msgid, v2, plen)) {
     handle_frame(msgid, fp, flen, src_sys, src_comp);
   }
   if (!g_enabled || !has_tgt || tsys == 0 || !for_me) {

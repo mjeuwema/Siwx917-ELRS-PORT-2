@@ -587,6 +587,32 @@ int elrs_config_set_mlrs_secret(const uint8_t in[MLRS_CONFIG_SECRET_LEN])
   return 0;
 }
 
+int elrs_config_get_mlrs_key_source(uint8_t *out)
+{
+  uint32_t obj_type = 0;
+  size_t obj_len = 0;
+  if (out == NULL) {
+    return -1;
+  }
+  if (nvm3_getObjectInfo(nvm3_defaultHandle, NVM3_KEY_MLRS_KEY_SOURCE,
+                         &obj_type, &obj_len) != ECODE_NVM3_OK ||
+      obj_len != 1U) {
+    return -1;
+  }
+  return nvm3_readData(nvm3_defaultHandle, NVM3_KEY_MLRS_KEY_SOURCE, out, 1U) ==
+                 ECODE_NVM3_OK
+             ? 0
+             : -1;
+}
+
+int elrs_config_set_mlrs_key_source(uint8_t source)
+{
+  return nvm3_writeData(nvm3_defaultHandle, NVM3_KEY_MLRS_KEY_SOURCE, &source,
+                        1U) == ECODE_NVM3_OK
+             ? 0
+             : -1;
+}
+
 int elrs_config_clear_mlrs_secret(void)
 {
   Ecode_t status =
