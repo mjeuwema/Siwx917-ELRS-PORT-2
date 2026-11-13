@@ -208,6 +208,8 @@ private:
   void CalibrateAll(SX12XX_Radio_Number_t radioNumber);
   bool CalibrateFrontEndDefaultSet(SX12XX_Radio_Number_t radioNumber,
                                    bool force = false);
+  bool CalibrateFrontEndSubGhzBand(uint32_t regfreq,
+                                   SX12XX_Radio_Number_t radioNumber);
   bool CalibrateFrontEndWords(const uint16_t *calWords, uint8_t count,
                               SX12XX_Radio_Number_t radioNumber,
                               bool force = false);

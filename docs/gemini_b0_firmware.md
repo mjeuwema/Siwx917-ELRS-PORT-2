@@ -200,6 +200,21 @@ Host tests: `tests/mlrs_gcm_counter/run.cmd` and `tests/mlrs_key_web/run.cmd`
 
 Still open (need hardware): the first SYNC heard by both radios can be
 processed twice; in Gemini the first TX_DONE re-arms both radios; the fast
-TX_DONE path takes any fresh DIO edge as TX_DONE; front-end calibration uses
-FCC915 words in other sub-GHz domains. The BLE companion app could carry the
+TX_DONE path takes any fresh DIO edge as TX_DONE; The BLE companion app could carry the
 same key provisioning later; not done.
+
+## Quick fixes (2026-11-12)
+
+- mLRS: frames whose counter is not newer than the last authenticated one are
+  dropped in the radio IRQ, so a replayed genuine frame (valid CRC) can no
+  longer move the receiver's hop index or the ARQ state before GCM rejects it.
+- mLRS TX: the bind-phrase push handed StubbornSender a stack buffer it keeps
+  using after return; it is static now.
+- LR2021 sub-GHz CalibFE: `Config()` calibrated every sub-GHz band at FCC915's
+  902-928 MHz. FCC915 is unchanged; other domains use the FHSS range seeded at
+  `Begin()`, or a 26 MHz window around the frequency.
+- LR2021 `SetPaConfig`: unused LF PA fields 0x76 -> 0x67 (duty 6, slices 7, as
+  the datasheet specifies; no effect while the LF PA is unused).
+- TX `src/elrs_cpp/hal/hardware.h` follows the board: on Gemini B0 it gives
+  IRQ GPIO_46, radio 2 on 50/51/47/49, `isDualRadio()` true, LEDs, button and
+  UART1 6/7, matching `siw917_upstream_target.h`.
