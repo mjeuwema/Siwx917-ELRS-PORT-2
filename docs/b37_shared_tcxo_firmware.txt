@@ -1,0 +1,95 @@
+B37 SHARED 32 MHz TCXO: FIRMWARE CHANGE AND VERIFICATION
+2026-10-12
+
+Implemented in src/elrs_cpp_lr2021/lib/LR1121Driver/LR1121.cpp and
+lr20xx_tcxo_startup.h, with ReadResponseChecked in the LR2021 HAL.
+This does not modify the PCB, replace the clock, or qualify its fanout load.
+
+CLOCK CIRCUIT
+One YXC OW7EL89CENUYO3YLC-32M supplies both LR2021 XTA inputs through
+individual 220-ohm / 10-pF series branches. XTB is unconnected on both chips.
+The oscillator has its own 3.3-V supply. Neither LR2021 VTCXO output powers
+it, and those outputs must never be connected together.
+
+IMPLEMENTATION
+ELRS_LR2021_EXTERNAL_TCXO is optional and defaults OFF. Existing module
+builds retain crystal operation. When enabled, Begin loads PRAM immediately
+after reset, validates both configured radios, then configures each radio's
+TCXO input individually before calibration. This code uses LR20xx commands,
+not the similarly named, incompatible LR1121 commands.
+
+Each radio follows:
+  Standby RC -> ClearErrors -> SetTcxoMode -> Standby XOSC -> GetErrors
+  -> Standby RC (required before existing regulator configuration).
+At every step the code checks BUSY, transfer success and returned status.
+It checks the selected radio's mode and rejects startup error flags. A failure
+returns false from Begin rather than continuing into RF operation.
+
+Default startup time is 10 ms. LR20xx expresses this in 32-MHz cycles:
+  320000 = 0x0004E200.
+Golden SetTcxoMode wire bytes:
+  01 20 00 00 04 E2 00
+The tune byte 00 sets each unused VTCXO regulator to 1.6 V. It does not
+disable TCXO mode. A zero START TIME disables that mode and is rejected by
+this helper. Do not choose 3.3 V on the radio's unused VTCXO output just
+because the separately powered oscillator uses 3.3 V: the internal regulator
+has a supply-headroom requirement. The two supplies are independent here.
+The host allows 20 ms during the initial XOSC probe because Semtech documents
+up to twice the programmed gate delay before internal RC calibration.
+These startup operations do not run in the RF packet timing path.
+
+The log identifies each radio, success/failure, last opcode, status and error
+word. Failure numbers: 0 none, 1 invalid delay, 2 BUSY timeout, 3 write failure,
+4 read failure, 5 status/mode mismatch, 6 error flags.
+errors=0xFFFF means GetErrors was not successfully read, not a measured set
+of all error flags. HF_XOSC_START_ERR is bit 0 when the error word is valid.
+
+BUILD AND TEST
+From cmake_gcc, normal existing module firmware:
+  cmake --workflow --preset project_lr2021
+Separate dual-radio external-TCXO compile check:
+  cmake --workflow --preset project_lr2021_tcxo_compilecheck
+Both compile/link and the Commander image-generation pipeline passed.
+The separate preset checks dual-radio C/C++ paths and selects LR2021 DIO8
+for the custom board; it has no crossband rates and disables telemetry TX.
+Both radio calls remain in the linked executable. The normal module preset
+retains its original radio topology and crystal default.
+
+Host C++ tests passed 53 scenarios using the same startup helper. Tests check
+the literal datasheet wire sequence, status/mode, both radio selections,
+the 20-ms guard, invalid timeouts, failures at each transaction boundary,
+floating/failed/invalid status, and oscillator/other error flags.
+Logs and artifact hashes: outputs/B37-tcxo-firmware-20261012/.
+No hardware was flashed and there are no measured radio startup results.
+
+DO NOT FLASH THE COMPILE-CHECK IMAGE AS COMPLETE B37 FIRMWARE
+The generated SDK target is still the development module. The bare SiWG917
+board configuration, FEM controls and calibrated power table, console/FC/TX
+mapping, and automatic fan policy still need the custom-board port. This
+change completes the TCXO startup implementation and compile verification.
+
+ELECTRICAL LIMITS STILL REQUIRE HARDWARE / GUARANTEED MODEL DATA
+Semtech Rev. 2.2 p70 Table 3-25 gives 0.4..1.2 Vpp clipped-sine at XTA,
+0.6 Vpp typical, through the specified 10-pF/220-ohm AC-coupling circuit.
+The oscillator's family datasheet specifies >=0.8 Vpp at a 10-kohm parallel
+10-pF TEST load. That is not a guaranteed equivalent load for two LR2021s,
+and the family datasheet does not supply an output maximum. Matching the
+reference topology and frequency does not prove the loaded amplitude.
+
+Use the existing B37 review/TCXO_Loading_Verification.txt procedure. Measure
+32 MHz and 0.4..1.2 Vpp at each XTA with BOTH branches connected, using a
+low-capacitance probe. Check cold startup, supply/temperature extremes and
+each radio's active/reset/sleep states. Ppm accuracy requires a suitable
+frequency reference. Firmware startup and error checks support that test;
+they cannot measure waveform amplitude or certify shared-clock loading.
+
+SOURCES
+Local user-provided LR20xx Datasheet Rev. 2.2:
+C:/Users/mjeuw/Downloads/63293790.LR20xxDatasheet_V2_2.pdf
+Sections 1.9.3, 6.7, 6.8 and 6.11.3; p70 Table 3-25.
+Semtech driver API (32-MHz units and startup guard, direct status reads):
+https://raw.githubusercontent.com/Lora-net/SWL2001/master/lbm_lib/smtc_modem_core/radio_drivers/lr20xx_driver/inc/lr20xx_system.h
+Semtech command encoder:
+https://raw.githubusercontent.com/Lora-net/SWL2001/master/lbm_lib/smtc_modem_core/radio_drivers/lr20xx_driver/src/lr20xx_system.c
+YXC family specification:
+https://www.yxc.hk/uploadfiles/2023/07/20230710175706329.pdf

@@ -2,6 +2,7 @@
 #include "LR1121.h"
 #include "LR1121_hal.h"
 #include "lr20xx_pram_lr2021.h"
+#include "lr20xx_tcxo_startup.h"
 #include "../../include/common.h"
 #include "OTA.h"
 #include "logging.h"
@@ -557,6 +558,27 @@ bool LR1121Driver::Begin(uint32_t minimumFrequency, uint32_t maximumFrequency) {
                    SX12XX_Radio_All); // Remove later?  Might not be required???
   ResetFrontEndCalCache();
 
+#if defined(ELRS_LR2021_EXTERNAL_TCXO) && ELRS_LR2021_EXTERNAL_TCXO
+  // PRAM and version checks above must precede clock configuration. The B37
+  // oscillator is externally powered and shared; configure each clock input
+  // separately without connecting or using either radio's VTCXO supply.
+  const auto startTcxo = [](SX12XX_Radio_Number_t radio) -> bool {
+    lr20xx_tcxo::Result result;
+    const bool ok = lr20xx_tcxo::start(
+        hal, radio, ELRS_LR2021_TCXO_STARTUP_MS,
+        [](uint32_t ms) { delay(ms); }, result);
+    printf("LR2021 radio%u external TCXO %s: step=0x%04X status=0x%04X "
+           "errors=0x%04X failure=%u\n",
+           radio == SX12XX_Radio_1 ? 1U : 2U, ok ? "OK" : "FAILED",
+           unsigned(result.opcode), unsigned(result.status),
+           unsigned(result.errors), unsigned(result.failure));
+    return ok;
+  };
+  if (!startTcxo(SX12XX_Radio_1) ||
+      (GPIO_PIN_NSS_2 != UNDEF_PIN && !startTcxo(SX12XX_Radio_2)))
+    return false;
+#endif
+
   // ExpressLRS transitions from telemetry TX straight into the next uplink
   // window. Match upstream's FS fallback so SetRx can reuse the running
   // frequency synthesizer instead of restarting from RC standby.
@@ -640,7 +662,7 @@ void LR1121Driver::Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t regfreq,
       LR1121_LORA_PACKET_FIXED_LENGTH;
 #endif
 
-  // Use STDBY_XOSC for Core2021-XF/Waveshare's external 32 MHz crystal.
+  // Use the accurate 32 MHz source: module crystal or previously enabled TCXO.
   // STDBY_RC is not accurate enough for RF configuration.
   SetMode(LR1121_MODE_STDBY_XOSC, radioNumber);
 

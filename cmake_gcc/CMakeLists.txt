@@ -220,6 +220,40 @@ set(ELRS_ENABLE_DISCONNECTED_SCAN_DIAG OFF CACHE BOOL
 set(ELRS_ENABLE_RADIO_INIT_VERBOSE OFF CACHE BOOL
     "Enable verbose radio/DIO initialization logging")
 
+set(ELRS_LR2021_EXTERNAL_TCXO OFF CACHE BOOL
+    "Use the externally powered shared 32 MHz TCXO on the custom LR2021 board")
+set(ELRS_LR2021_TCXO_STARTUP_MS "10" CACHE STRING
+    "LR2021 external TCXO startup time in milliseconds (1..1000)")
+set(ELRS_LR2021_DUAL_TCXO_COMPILE_CHECK OFF CACHE BOOL
+    "Compile the dual LR2021 TCXO path; NOT a complete custom-board firmware port")
+if(ELRS_LR2021_EXTERNAL_TCXO)
+    if(NOT ELRS_CPP_DIR MATCHES "elrs_cpp_lr2021/?$")
+        message(FATAL_ERROR "External LR2021 TCXO requires the LR2021 source tree")
+    endif()
+    if(NOT ELRS_LR2021_TCXO_STARTUP_MS MATCHES "^[1-9][0-9]*$" OR
+       ELRS_LR2021_TCXO_STARTUP_MS GREATER 1000)
+        message(FATAL_ERROR "TCXO startup time must be an integer from 1 to 1000 ms")
+    endif()
+    target_compile_definitions(wifi_gspi_merged PRIVATE
+        ELRS_LR2021_EXTERNAL_TCXO=1
+        ELRS_LR2021_TCXO_STARTUP_MS=${ELRS_LR2021_TCXO_STARTUP_MS})
+endif()
+if(ELRS_LR2021_DUAL_TCXO_COMPILE_CHECK)
+    if(NOT ELRS_LR2021_EXTERNAL_TCXO)
+        message(FATAL_ERROR "Dual TCXO compile check requires external TCXO mode")
+    endif()
+    # PUBLIC propagates the same radio topology into both the SDK's C objects
+    # and the executable's C++ driver. Leave the normal module presets alone.
+    target_compile_definitions(slc PUBLIC
+        SIW917_ELRS_SINGLE_LR1121_RX=0
+        SIW917_ELRS_UPSTREAM_DUAL_RADIO=1
+        SIW917_ELRS_DUAL_RADIO_PROBE=0
+        SIW917_ELRS_ENABLE_CROSSBAND_RATES=0
+        SIW917_ELRS_DISABLE_DOWNLINK_TLM=1
+        LR2021_IRQ_DIO_NUM=8)
+    message(WARNING "Dual TCXO compile check only: SDK board/FEM/power port remains unfinished; do not flash this image")
+endif()
+
 set(ELRS_DIAG_COMPILE_DEFINITIONS)
 if(ELRS_ENABLE_DISCONNECTED_SCAN_DIAG)
     list(APPEND ELRS_DIAG_COMPILE_DEFINITIONS

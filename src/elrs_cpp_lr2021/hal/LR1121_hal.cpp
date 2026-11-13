@@ -729,6 +729,16 @@ void LR1121Hal::ReadCommand(uint8_t *buffer, uint8_t size,
 // BUSY Pin - uses proven lr1121_wait_busy_timeout() from C driver
 //-----------------------------------------------------------------------------
 
+bool LR1121Hal::ReadResponseChecked(uint8_t *buffer, uint8_t size,
+                                   SX12XX_Radio_Number_t radioNumber) {
+  if (buffer == nullptr || size == 0U ||
+      (radioNumber != SX12XX_Radio_1 && radioNumber != SX12XX_Radio_2))
+    return false;
+  siw917SelectRadio(radioNumber);
+  memset(buffer, 0, size);
+  return WaitOnBusy(radioNumber) && lr1121_read_response(buffer, size);
+}
+
 bool LR1121Hal::WaitOnBusy(SX12XX_Radio_Number_t radioNumber) {
   if (siw917FanoutAllRadios(radioNumber)) {
     const bool radio1Ready = WaitOnBusy(SX12XX_Radio_1);

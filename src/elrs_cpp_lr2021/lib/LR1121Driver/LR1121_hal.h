@@ -23,6 +23,11 @@ public:
   void ReadCommand(uint8_t *buffer, uint8_t size,
                    SX12XX_Radio_Number_t radioNumber);
 
+  // Startup-only read with explicit transport failure reporting. No opcode is
+  // inferred from buffer contents and BUSY timeout is never ignored.
+  bool ReadResponseChecked(uint8_t *buffer, uint8_t size,
+                           SX12XX_Radio_Number_t radioNumber);
+
   bool WaitOnBusy(SX12XX_Radio_Number_t radioNumber);
 
   static void dioISR_1();

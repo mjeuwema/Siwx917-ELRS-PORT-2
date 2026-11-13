@@ -1,90 +1,147 @@
 {
-    "version": 6,
-    "cmakeMinimumRequired": {
-      "major": 3,
-      "minor": 25,
-      "patch": 0
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 25,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "project",
+      "displayName": "Configure wifi_gspi_merged",
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/build",
+      "toolchainFile": "${sourceDir}/toolchain.cmake",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "base"
+      }
     },
-    "configurePresets": [
-      {
-        "name": "project",
-        "displayName": "Configure wifi_gspi_merged",
-        "generator": "Ninja Multi-Config",
-        "binaryDir": "${sourceDir}/build",
-        "toolchainFile": "${sourceDir}/toolchain.cmake",
-        "cacheVariables": {
-          "CMAKE_CONFIGURATION_TYPES": "base"
-        }
-      },
-      {
-        "name": "project_lr2021",
-        "displayName": "Configure wifi_gspi_merged LR2021",
-        "generator": "Ninja Multi-Config",
-        "binaryDir": "${sourceDir}/build_lr2021",
-        "toolchainFile": "${sourceDir}/toolchain.cmake",
-        "cacheVariables": {
-          "CMAKE_CONFIGURATION_TYPES": "base",
-          "ELRS_CPP_DIR": "../src/elrs_cpp_lr2021"
-        }
-      },
-      {
-        "name": "project_lr2021_diag",
-        "displayName": "Configure wifi_gspi_merged LR2021 diagnostics",
-        "generator": "Ninja Multi-Config",
-        "binaryDir": "${sourceDir}/build_lr2021_diag",
-        "toolchainFile": "${sourceDir}/toolchain.cmake",
-        "cacheVariables": {
-          "CMAKE_CONFIGURATION_TYPES": "base",
-          "ELRS_CPP_DIR": "../src/elrs_cpp_lr2021",
-          "ELRS_ENABLE_DISCONNECTED_SCAN_DIAG": "ON",
-          "ELRS_ENABLE_RADIO_INIT_VERBOSE": "ON"
-        }
+    {
+      "name": "project_lr2021",
+      "displayName": "Configure wifi_gspi_merged LR2021",
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/build_lr2021",
+      "toolchainFile": "${sourceDir}/toolchain.cmake",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "base",
+        "ELRS_CPP_DIR": "../src/elrs_cpp_lr2021"
       }
-    ],
-    "buildPresets": [
-      {
-        "name": "default_config",
-        "displayName": "Build wifi_gspi_merged",
-        "configurePreset": "project",
-        "configuration": "base",
-        "targets": ["wifi_gspi_merged"]
-      },
-      {
-        "name": "default_config_lr2021",
-        "displayName": "Build wifi_gspi_merged LR2021",
-        "configurePreset": "project_lr2021",
-        "configuration": "base",
-        "targets": ["wifi_gspi_merged"]
-      },
-      {
-        "name": "default_config_lr2021_diag",
-        "displayName": "Build wifi_gspi_merged LR2021 diagnostics",
-        "configurePreset": "project_lr2021_diag",
-        "configuration": "base",
-        "targets": ["wifi_gspi_merged"]
+    },
+    {
+      "name": "project_lr2021_diag",
+      "displayName": "Configure wifi_gspi_merged LR2021 diagnostics",
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/build_lr2021_diag",
+      "toolchainFile": "${sourceDir}/toolchain.cmake",
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "base",
+        "ELRS_CPP_DIR": "../src/elrs_cpp_lr2021",
+        "ELRS_ENABLE_DISCONNECTED_SCAN_DIAG": "ON",
+        "ELRS_ENABLE_RADIO_INIT_VERBOSE": "ON"
       }
-    ],
-    "workflowPresets": [
-      {
-        "name": "project",
-        "steps": [
-          {"type": "configure", "name": "project"},
-          {"type": "build", "name": "default_config"}
-        ]
-      },
-      {
-        "name": "project_lr2021",
-        "steps": [
-          {"type": "configure", "name": "project_lr2021"},
-          {"type": "build", "name": "default_config_lr2021"}
-        ]
-      },
-      {
-        "name": "project_lr2021_diag",
-        "steps": [
-          {"type": "configure", "name": "project_lr2021_diag"},
-          {"type": "build", "name": "default_config_lr2021_diag"}
-        ]
+    },
+    {
+      "name": "project_lr2021_tcxo_compilecheck",
+      "displayName": "Compile check ONLY: dual LR2021 external TCXO",
+      "inherits": "project_lr2021",
+      "binaryDir": "${sourceDir}/build_lr2021_tcxo_compilecheck",
+      "cacheVariables": {
+        "ELRS_LR2021_EXTERNAL_TCXO": "ON",
+        "ELRS_LR2021_TCXO_STARTUP_MS": "10",
+        "ELRS_LR2021_DUAL_TCXO_COMPILE_CHECK": "ON"
       }
-    ]
-  }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "default_config",
+      "displayName": "Build wifi_gspi_merged",
+      "configurePreset": "project",
+      "configuration": "base",
+      "targets": [
+        "wifi_gspi_merged"
+      ]
+    },
+    {
+      "name": "default_config_lr2021",
+      "displayName": "Build wifi_gspi_merged LR2021",
+      "configurePreset": "project_lr2021",
+      "configuration": "base",
+      "targets": [
+        "wifi_gspi_merged"
+      ]
+    },
+    {
+      "name": "default_config_lr2021_diag",
+      "displayName": "Build wifi_gspi_merged LR2021 diagnostics",
+      "configurePreset": "project_lr2021_diag",
+      "configuration": "base",
+      "targets": [
+        "wifi_gspi_merged"
+      ]
+    },
+    {
+      "name": "default_config_lr2021_tcxo_compilecheck",
+      "displayName": "Compile check ONLY: dual LR2021 external TCXO",
+      "configurePreset": "project_lr2021_tcxo_compilecheck",
+      "configuration": "base",
+      "targets": [
+        "wifi_gspi_merged"
+      ]
+    }
+  ],
+  "workflowPresets": [
+    {
+      "name": "project",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "project"
+        },
+        {
+          "type": "build",
+          "name": "default_config"
+        }
+      ]
+    },
+    {
+      "name": "project_lr2021",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "project_lr2021"
+        },
+        {
+          "type": "build",
+          "name": "default_config_lr2021"
+        }
+      ]
+    },
+    {
+      "name": "project_lr2021_diag",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "project_lr2021_diag"
+        },
+        {
+          "type": "build",
+          "name": "default_config_lr2021_diag"
+        }
+      ]
+    },
+    {
+      "name": "project_lr2021_tcxo_compilecheck",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "project_lr2021_tcxo_compilecheck"
+        },
+        {
+          "type": "build",
+          "name": "default_config_lr2021_tcxo_compilecheck"
+        }
+      ]
+    }
+  ]
+}
