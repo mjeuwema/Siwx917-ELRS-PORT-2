@@ -3,6 +3,8 @@
 #include "Arduino.h"
 #include "elrs_config.h"
 #include "logging.h"
+#include "mlrs_bind.h"
+#include "mlrs_ota.h"
 #include "options.h"
 
 #include <cstdio>
@@ -308,6 +310,14 @@ void SiW917RXEndpoint::handleMessage(const crsf_header_t *message) {
         payloadLen > 1 ? payload[1] : 0);
 #endif
 
+  if (message->type == CRSF_FRAMETYPE_MSP_WRITE && payloadLen >= 4 &&
+      payload[2] == MSP_ELRS_RXTX_CONFIG &&
+      payload[3] == MSP_ELRS_RXTX_SUBCMD_BIND_PHRASE) {
+    const uint8_t plen = (payload[1] > 0) ? (uint8_t)(payload[1] - 1U) : 0;
+    (void)mlrs_bind_apply(reinterpret_cast<const char *>(payload + 4), plen);
+    return;
+  }
+
   if (message->type == CRSF_FRAMETYPE_COMMAND && payloadLen >= 2 &&
       payload[0] == CRSF_COMMAND_SUBCMD_RX &&
       payload[1] == CRSF_COMMAND_SUBCMD_RX_BIND) {
@@ -341,9 +351,17 @@ void SiW917RXEndpoint::handleMessage(const crsf_header_t *message) {
 #endif
       return;
     }
-    updateParameters();
-    parameterUpdateReq(extMessage->orig_addr, false, extMessage->type,
-                       payload[0], (void *)(payload + 1));
+    if (message->type == CRSF_FRAMETYPE_PARAMETER_WRITE) {
+      parameterUpdateReq(extMessage->orig_addr, false, extMessage->type,
+                         payload[0], (void *)(payload + 1));
+      /* Refresh after the write callback so Lua read-back sees the new
+       * values. Doing this first restored BLE RemoteID to Off. */
+      updateParameters();
+      sendParameterUpdate(payload[0]);
+    } else {
+      parameterUpdateReq(extMessage->orig_addr, false, extMessage->type,
+                         payload[0], (void *)(payload + 1));
+    }
   }
 }
 
@@ -431,6 +449,7 @@ void SiW917RXEndpoint::registerParameters() {
       const bool enabled = arg != 0;
       elrs_config_set_ble_remote_id(enabled);
       ble_remote_id_service_set_enabled(enabled);
+      setTextSelectionValue(&luaBleRemoteId, enabled ? 1 : 0);
 #if RX_EP_EVENT_LOG
       logParameterWrite("BLE RemoteID", enabled ? 1 : 0);
 #endif

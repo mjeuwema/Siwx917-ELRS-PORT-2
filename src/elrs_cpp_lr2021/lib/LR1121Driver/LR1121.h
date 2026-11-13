@@ -152,8 +152,8 @@ private:
   WORD_ALIGNED_ATTR uint8_t preparedTxSource[16] = {};
   WORD_ALIGNED_ATTR uint8_t preparedTxEncoded[32] = {};
 
-  WORD_ALIGNED_ATTR uint8_t rx_buf[32] = {};
-  WORD_ALIGNED_ATTR uint8_t rx2_buf[32] = {};
+  WORD_ALIGNED_ATTR uint8_t rx_buf[128] = {}; // fits mLRS 99-byte frames
+  WORD_ALIGNED_ATTR uint8_t rx2_buf[128] = {};
 
   bool CheckVersion(SX12XX_Radio_Number_t radioNumber);
 

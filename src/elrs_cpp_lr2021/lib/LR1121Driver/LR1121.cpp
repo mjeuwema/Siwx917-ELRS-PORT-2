@@ -770,8 +770,11 @@ void LR1121Driver::Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t regfreq,
 void LR1121Driver::ConfigModParamsFSK(uint32_t Bitrate, uint8_t BWF,
                                       uint32_t Fdev,
                                       SX12XX_Radio_Number_t radioNumber) {
+  // Callers pass LR11xx GFSK bandwidth codes; LR20xx numbers them differently.
   const uint8_t rxBandwidth =
-      (BWF == LR11XX_RADIO_GFSK_BW_467000) ? LR20XX_GFSK_RX_BW_476_2 : BWF;
+      (BWF == LR11XX_RADIO_GFSK_BW_467000)   ? LR20XX_GFSK_RX_BW_476_2
+      : (BWF == LR11XX_RADIO_GFSK_BW_312000) ? LR20XX_GFSK_RX_BW_333_3
+                                             : BWF;
   uint8_t buf[9];
   buf[0] = Bitrate >> 24;
   buf[1] = Bitrate >> 16;
@@ -2006,7 +2009,7 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
   }
 #endif
 
-  WORD_ALIGNED_ATTR uint8_t outBuffer[32] = {};
+  WORD_ALIGNED_ATTR uint8_t outBuffer[128] = {}; // mLRS frames are 99 bytes
   const uint8_t rawPayloadLength =
       ExpressLRS_currAirRate_Modparams != nullptr
           ? ExpressLRS_currAirRate_Modparams->PayloadLength
@@ -2032,7 +2035,7 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
   bool txCommandsOk = false;
 
   if (sendGeminiBuffer) {
-    WORD_ALIGNED_ATTR uint8_t outBufferGemini[32];
+    WORD_ALIGNED_ATTR uint8_t outBufferGemini[128];
     codec->encode(outBufferGemini, dataGemini, PayloadLength);
     outBufferGemini[PayloadLength] = 0;
     outBufferGemini[PayloadLength + 1] = 0;

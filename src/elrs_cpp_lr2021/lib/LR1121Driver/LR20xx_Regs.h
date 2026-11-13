@@ -218,6 +218,9 @@ typedef enum {
 #define LR20XX_LORA_SEARCH_SYMBOL_FORMAT_NUMBER 0x00U
 
 #define LR20XX_GFSK_RX_BW_476_2 0x51U
+// Datasheet Rev 2.2 Table 11-4: rx_bw 153 = 333.3 kHz. Used for the LR11xx
+// 312 kHz code (0x19), which on LR20xx would mean 384.6 kHz.
+#define LR20XX_GFSK_RX_BW_333_3 0x99U
 #define LR20XX_GFSK_PREAMBLE_DETECTOR_OFF 0x00U
 #define LR20XX_GFSK_PREAMBLE_DETECTOR_MIN_8BITS 0x08U
 #define LR20XX_GFSK_ADDR_FILT_DISABLED 0x00U

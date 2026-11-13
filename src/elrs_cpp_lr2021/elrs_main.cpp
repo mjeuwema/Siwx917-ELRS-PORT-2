@@ -40,6 +40,7 @@
 #include "telemetry_protocol.h"
 #include "msptypes.h"
 #include "siw917_elrs_timing.h"
+#include "mlrs_ota.h"
 
 // Standard includes
 #include <new>
@@ -1281,6 +1282,9 @@ static uint8_t getNormalOtaSerialProtocol(uint8_t storedProtocol) {
 }
 
 static uint8_t getDesiredActiveSerialProtocol() {
+  if (mlrs_ota_is_active()) {
+    return ELRS_SERIAL_MAVLINK;
+  }
   if (TxOtaProtocol == TX_MAVLINK_MODE) {
     return ELRS_SERIAL_MAVLINK;
   }
@@ -1435,7 +1439,8 @@ static void applyConfiguredSerialProtocol() {
     return;
   }
 
-  if (wantsMavlink && TxOtaProtocol != TX_MAVLINK_MODE) {
+  if (wantsMavlink && TxOtaProtocol != TX_MAVLINK_MODE &&
+      !mlrs_ota_is_active()) {
     if (crsf_serial_is_ready()) {
       crsf_serial_deinit();
     }
@@ -1571,7 +1576,8 @@ static void updateSerialRxState() {
   const uint8_t protocol = getConfiguredSerialProtocol();
 
   if (protocol == ELRS_SERIAL_MAVLINK) {
-    shouldEnable = TxOtaProtocol == TX_MAVLINK_MODE && crsf_serial_is_ready();
+    shouldEnable = (TxOtaProtocol == TX_MAVLINK_MODE || mlrs_ota_is_active()) &&
+                   crsf_serial_is_ready();
   }
 #if SIW917_ELRS_ENABLE_CRSF_FC_TELEMETRY
   else if (serialProtocolUsesCrsf(protocol)) {
@@ -2558,6 +2564,9 @@ static bool updateTeamraceModelMatch() {
 }
 
 static bool shouldOutputSerialRcFrames() {
+  if (mlrs_ota_is_active()) {
+    return false;
+  }
   if (InBindingMode || InWiFiMode || !crsf_serial_is_ready() ||
       !configuredSerialProtocolSendsRc() ||
       (TxOtaProtocol != TX_NORMAL_MODE)) {
@@ -3409,7 +3418,8 @@ ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s const *const otaSync) {
   uint8_t modelXor = (~modelMatchId) & MODELMATCH_MASK;
   bool modelMatched = otaSync->UID5 == (UID[5] ^ modelXor);
 
-  if (otaProtocolSelectionChanged && connectionState == disconnected) {
+  if (otaProtocolSelectionChanged && connectionState == disconnected &&
+      !mlrs_ota_take_elrs_first_sync()) {
     RFmodeLastCycled = now;
     DBGLN("TX OTA protocol changed; waiting for next SYNC before lock");
     return false;
@@ -6091,6 +6101,16 @@ static void DataUlReceiveComplete() {
 #endif
 
   switch (DataUlBuffer[0]) {
+  case MSP_ELRS_SET_AIR_PROTOCOL:
+  case MSP_ELRS_RXTX_CONFIG:
+    {
+      uint8_t n = DataUlReceiver.GetReceivedLength();
+      if (n < 4) {
+        n = 4;
+      }
+      mlrs_ota_handle_msp(DataUlBuffer, n);
+    }
+    break;
   case MSP_ELRS_SET_RX_WIFI_MODE:
     elrs_cpp_request_wifi_mode();
     break;
@@ -6177,6 +6197,118 @@ static void DataUlReceiveComplete() {
 
   DataUlReceiver.Unlock();
   dataUlReady = false;
+}
+
+void mlrs_elrs_rx_accept_uplink(const uint8_t *payload, uint8_t len) {
+  if (payload == nullptr || len == 0) {
+    return;
+  }
+  if ((payload[0] == 0xFD || payload[0] == 0xFE) && crsf_serial_is_ready()) {
+    (void)crsf_serial_send_frame(payload, len);
+    return;
+  }
+  if (len > ELRS_DATA_UL_BUFFER) {
+    len = ELRS_DATA_UL_BUFFER;
+  }
+  memcpy(DataUlBuffer, payload, len);
+  dataUlReady = true;
+}
+
+void mlrs_elrs_rx_write_serial(const uint8_t *payload, uint8_t len) {
+  if (payload == nullptr || len == 0 || !crsf_serial_is_ready()) {
+    return;
+  }
+  (void)crsf_serial_send_frame(payload, len);
+}
+
+uint8_t mlrs_elrs_rx_take_downlink(uint8_t *payload, uint8_t maxLen) {
+  if (payload == nullptr || maxLen == 0) {
+    return 0;
+  }
+  uint8_t nextPayloadSize = 0;
+  if (otaConnector.GetNextPayload(&nextPayloadSize, payload) &&
+      nextPayloadSize != 0) {
+    if (nextPayloadSize > maxLen) {
+      nextPayloadSize = maxLen;
+    }
+    return nextPayloadSize;
+  }
+  return 0;
+}
+
+uint8_t mlrs_elrs_rx_take_serial(uint8_t *payload, uint8_t maxLen) {
+  if (payload == nullptr || maxLen == 0 || !crsf_serial_is_ready()) {
+    return 0;
+  }
+  const uint32_t copied = crsf_serial_read(payload, maxLen);
+  return copied > UINT8_MAX ? UINT8_MAX : (uint8_t)copied;
+}
+
+static uint16_t crsf_chan_to_us(uint32_t crsf) {
+  if (crsf < 172U) {
+    crsf = 172U;
+  }
+  if (crsf > 1811U) {
+    crsf = 1811U;
+  }
+  return (uint16_t)(988U + ((crsf - 172U) * 1024U) / 1639U);
+}
+
+static uint16_t mavlink1_crc(const uint8_t *buf, uint8_t len, uint8_t extra) {
+  uint16_t crc = 0xFFFF;
+  for (uint8_t i = 0; i < len; ++i) {
+    uint8_t tmp = buf[i] ^ (uint8_t)(crc & 0xFF);
+    tmp ^= (uint8_t)(tmp << 4);
+    crc = (uint16_t)((crc >> 8) ^ (tmp << 8) ^ (tmp << 3) ^ (tmp >> 4));
+  }
+  uint8_t tmp = extra ^ (uint8_t)(crc & 0xFF);
+  tmp ^= (uint8_t)(tmp << 4);
+  crc = (uint16_t)((crc >> 8) ^ (tmp << 8) ^ (tmp << 3) ^ (tmp >> 4));
+  return crc;
+}
+
+static void sendMavlinkRcOverride() {
+  if (!crsf_serial_is_ready()) {
+    return;
+  }
+  uint8_t buf[26];
+  static uint8_t seq;
+  buf[0] = 0xFE;
+  buf[1] = 18;
+  buf[2] = seq++;
+  buf[3] = 255;
+  buf[4] = 190;
+  buf[5] = 70;
+  for (uint8_t i = 0; i < 8; ++i) {
+    const uint16_t us = crsf_chan_to_us(ChannelData[i]);
+    buf[6U + (i * 2U)] = (uint8_t)(us & 0xFF);
+    buf[7U + (i * 2U)] = (uint8_t)(us >> 8);
+  }
+  const uint16_t crc = mavlink1_crc(&buf[1], 23, 124);
+  buf[24] = (uint8_t)(crc & 0xFF);
+  buf[25] = (uint8_t)(crc >> 8);
+  (void)crsf_serial_send_frame(buf, sizeof(buf));
+}
+
+static void serviceMlrsHostBridge(unsigned long now) {
+  if (mlrs_ota_tlm_busy()) {
+    return;
+  }
+  if (updateActiveSerialProtocol() ||
+      appliedSerialProtocol != ELRS_SERIAL_MAVLINK) {
+    applyConfiguredSerialProtocol();
+  }
+  if (dataUlReady) {
+    DataUlReceiveComplete();
+  }
+  updateSerialRxState();
+  crsfReceiver.processPending(!otaConnector.IsEmpty());
+
+  static uint32_t lastRcOverrideMs = 0;
+  if ((now - lastRcOverrideMs) >= 20U) {
+    lastRcOverrideMs = now;
+    sendMavlinkRcOverride();
+  }
 }
 
 //=============================================================================
@@ -6512,6 +6644,7 @@ bool elrs_init(void) {
   }
 
   DBGLN("ELRS RX init complete");
+  mlrs_ota_on_elrs_ready();
   return true;
 }
 
@@ -6519,6 +6652,34 @@ void elrs_loop(void) {
   // CRITICAL: Process deferred DIO1 interrupts in main-loop context.
   // The ISR only sets a flag (no SPI). We process it here where SPI is safe.
   LR1121Hal::handleDeferredISR();
+  if (mlrs_ota_is_active()) {
+    mlrs_ota_rx_send_slot();
+    hwTimer::service();
+  }
+  mlrs_ota_loop();
+  if (mlrs_ota_is_active()) {
+    hwTimer::service();
+    status_led_update();
+    bind_button_poll();
+    /* Finish downlink TX (and hop back to RX) before Lua/CRSF/UART. Those
+     * handlers were blocking TXdone past the watchdog and dropping Lua
+     * replies, which made the handset retry the whole dump. */
+    if (mlrs_ota_tlm_busy()) {
+      const uint32_t t0 = millis();
+      const int32_t wait_ms =
+          (int32_t)mlrs_ota_tlm_busy_timeout_ms();
+      while (mlrs_ota_tlm_busy() &&
+             (int32_t)(millis() - t0) < wait_ms) {
+        LR1121Hal::handleDeferredISR();
+        mlrs_ota_rx_send_slot();
+      }
+    }
+    LR1121Hal::handleDeferredISR();
+    mlrs_ota_rx_send_slot();
+    mlrs_ota_loop();
+    serviceMlrsHostBridge(millis());
+    return;
+  }
   ServiceDeferredTelemetryTx();
   maybeReportStaleTelemetryRx();
   PrepareTelemetryForNextTock();
