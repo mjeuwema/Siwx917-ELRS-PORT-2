@@ -53,8 +53,8 @@ set(SIW917_ELRS_MAVLINK_DIR
 
 # Include the definition of the slc target for the selected board: the dev
 # kit's SDK project (SIWG917Y111MGABA on BRD2708A, generated in the repo root)
-# or Gemini B0's (SIWG917M111MGTBA on BRD4338A with the 32 kHz RC clock,
-# generated in gemini_b0/ by tools/gen_gemini_slc.py).
+# or Gemini B0's (SIWG917M111MGTBA on BRD4338A with the external 32 kHz
+# oscillator, generated in gemini_b0/ by tools/gen_gemini_slc.py).
 if(SIW917_BOARD STREQUAL "gemini_b0")
     include(${CMAKE_CURRENT_LIST_DIR}/../gemini_b0/cmake_gcc/wifi_gspi_merged.cmake)
 elseif(SIW917_BOARD STREQUAL "devkit")

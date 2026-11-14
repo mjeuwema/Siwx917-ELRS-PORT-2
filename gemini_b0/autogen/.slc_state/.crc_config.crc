@@ -12,6 +12,7 @@ sl_main_start_task_config.h=-1014157282
 sl_net_default_values.h=1488266404
 sl_si91x_config_timer_config.h=1154959412
 sl_si91x_dma_config.h=874099485
+sl_si91x_external_oscillator.h=785031484
 sl_si91x_gpio_hp_pin_config.h=1012956322
 sl_si91x_gspi_common_config.h=1267696928
 sl_si91x_gspi_config.h=-1433100243

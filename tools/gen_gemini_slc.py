@@ -2,14 +2,16 @@
 
 The root wifi_gspi_merged.slcp targets the SiWG917 dev kit (SIWG917Y111MGABA
 on BRD2708A). Gemini B0 carries an Ezurio Veda SL917: a SiWG917M chip with
-in-package common flash, no PSRAM, an integrated RF T/R switch, and no 32 kHz
-clock unless the optional oscillator Y101 is fitted. This script writes
-gemini_b0/wifi_gspi_merged.slcp from the root slcp with:
+in-package common flash, no PSRAM and an integrated RF T/R switch. The module
+has no 32 kHz source of its own (only the 40 MHz clock is inside); the board's
+oscillator Y101 (SiT1533, fitted) drives UULP_VBAT_GPIO_3, as on the dev kit.
+This script writes gemini_b0/wifi_gspi_merged.slcp from the root slcp with:
 
   - SIWG917M111MGTBA on BRD4338A: the Silicon Labs board with that chip,
     common flash and no PSRAM; same flash and RAM map as the dev kit
-  - sl_si91x_lf_fsm_clock_selection: M4 low-frequency clock from the RC
-    oscillator (set RC in gemini_b0/config/sl_si91x_lf_fsm_clock_sel.h)
+  - si91x_32kHz_external_oscillator: the 32 kHz oscillator on UULP_GPIO_3.
+    The dev kit's Y-module target gets it from its OPN component; the
+    M-chip target does not.
 
 then runs slc generate there and rewrites the generated
 gemini_b0/cmake_gcc/wifi_gspi_merged.cmake so its relative paths are
@@ -60,7 +62,7 @@ def gemini_slcp(text):
     if anchor not in t:
         sys.exit('wiseconnect_common not found in the root slcp')
     t = t.replace(anchor, anchor + '- package: wiseconnect3_sdk\n  vendor: silabs\n'
-                  '  id: sl_si91x_lf_fsm_clock_selection\n', 1)
+                  '  id: si91x_32kHz_external_oscillator\n', 1)
     # Paths are relative to the slcp; this one sits one level down.
     t = re.sub(r'(?m)^(\s*-?\s*path: )(?!wifi_gspi_merged\.slpb$)(.+)$',
                lambda m: m.group(1) + ('..' if m.group(2) == '.' else '../' + m.group(2)), t)

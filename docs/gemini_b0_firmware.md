@@ -391,18 +391,24 @@ root project, unchanged. `tools/gen_gemini_slc.py` writes
 |---|---|---|
 | Chip / board component | SIWG917Y111MGABA / BRD2708A | SIWG917M111MGTBA / BRD4338A (same chip, common in-package flash, no PSRAM) |
 | Flash / RAM map | 0x8202000 + 0x1FE000 / 0x4FBF4 | the same |
-| M4 32 kHz (LF-FSM) | external oscillator on UULP_GPIO_3 | RC (`sl_si91x_lf_fsm_clock_sel.h`) |
-| NWP sleep clock, bits 23:22 | bypass on UULP_GPIO_3 | RC (`siw917_wifi_config.c`) |
+| 32 kHz source | SiT1533 oscillator on UULP_GPIO_3 | Y101, SiT1533 on UULP_VBAT_GPIO_3 (pad 29), fitted |
+| M4 32 kHz input | external oscillator on UULP_GPIO_3 (from the OPN component) | the same (`si91x_32kHz_external_oscillator` component) |
+| NWP sleep clock, bits 23:22 | bypass on UULP_GPIO_3 | the same (`siw917_wifi_config.c`) |
 | Wi-Fi/BLE RF switch, bits 30:29 | integrated (Y module) | integrated, set explicitly (`siw917_wifi_config.c`) |
 
 Why: the Veda SL917 has a SiWG917M chip with common in-package flash and no
 PSRAM; BRD4338A is Silicon Labs' board with that combination and the same
-memory map. The module has no 32 kHz crystal, and Y101 (32.768 kHz oscillator
-on UULP_GPIO_3) is unfitted, so the dev-kit target pointed both the M4 and the
-NWP at a pin with nothing on it. Ezurio allows the internal RC clock without
-Wi-Fi/BLE power save (this firmware uses none); it asks for the external clock
-only for power-save use. If Y101 is fitted later, the external-oscillator
-setup has to come back for Gemini (not done).
+memory map. The Veda module holds only the 40 MHz clock; its 32 kHz clock
+comes from the carrier board on UULP_VBAT_GPIO_3, and Gemini B0 fits Y101
+there (as the dev kit does), so both boards use the external oscillator. The
+M-chip target does not add it by itself (the dev kit's Y-module OPN does), so
+`gen_gemini_slc.py` adds `si91x_32kHz_external_oscillator`, and
+`siw917_wifi_config.h` refuses to build a Gemini image without it.
+
+An earlier version of this target (commit "own SDK target ... 32 kHz on RC")
+used the RC clock, on the mistaken belief that Y101 was unfitted. RC would
+also run, but the external clock is what Ezurio specifies for Wi-Fi/BLE power
+save and accurate timing.
 
 `gemini_b0/config/` carries the project's values from `config/` (AP name and
 password, USART0/UART1 DMA and routes, SCT clock, timer and GSPI `*_UC`),
@@ -413,6 +419,6 @@ every generation. BRD4338A's board init drives the same pins as BRD2708A's
 Regenerate after changing the root slcp: `python tools/gen_gemini_slc.py`.
 
 Checked: all presets build; a compile-time check with each build's own flags
-confirms the Gemini builds get the SiWG917M common-flash target, no external
-oscillator, RC for both 32 kHz clocks and the integrated switch, and the dev-kit
-builds are unchanged; the radio hot path is still in RAM. Not run on hardware.
+confirms the Gemini builds get the SiWG917M common-flash target, the external
+32 kHz oscillator on UULP_GPIO_3 (NWP sleep clock BIT 23) and the integrated
+switch, and the dev-kit builds are unchanged; the radio hot path is still in RAM. Not run on hardware.
