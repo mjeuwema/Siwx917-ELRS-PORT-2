@@ -13,8 +13,8 @@ project(
 
 # Board profile (pins and topology in src/siw917_board.h). It also picks the
 # SDK project: the dev kit's (SIWG917Y111MGABA on BRD2708A, generated in the
-# repo root) or Gemini B0's (SIWG917M111MGTBA on BRD4338A with the 32 kHz RC
-# clock, generated in gemini_b0/ by tools/gen_gemini_slc.py).
+# repo root) or Gemini B0's (SIWG917M111MGTBA on BRD4338A with the external
+# 32 kHz oscillator, generated in gemini_b0/ by tools/gen_gemini_slc.py).
 set(SIW917_BOARD "devkit" CACHE STRING
     "Target board: devkit (SiW917 kit + radio modules) or gemini_b0 (Gemini RX/TX B0)")
 set_property(CACHE SIW917_BOARD PROPERTY STRINGS devkit gemini_b0)
