@@ -67,7 +67,10 @@ static const char *peer_tag(uint8_t peer) {
 static const char *storage_name(void) {
   switch (mlrs_key_store_protection()) {
   case MLRS_KEY_STORE_CHIP_LOCKED:
-    return "locked to this chip (PUF key code; no copy in flash)";
+    return mlrs_key_store_lock_kind() == MLRS_KEY_LOCK_KIND_WRAP
+               ? "locked to this chip (encrypted under a chip-wrapped key; "
+                 "no clear copy in flash)"
+               : "locked to this chip (PUF key code; no copy in flash)";
 #if defined(MLRS_HAVE_SI91X_PUF)
   case MLRS_KEY_STORE_LOCKED_UNREADABLE:
     return "<b>locked to a chip that is not this one, or the PUF did not "
@@ -79,11 +82,12 @@ static const char *storage_name(void) {
                  "(Simplicity Commander: manufacturing init)";
 #else
   case MLRS_KEY_STORE_LOCKED_UNREADABLE:
-    return "<b>stored as a PUF key code by earlier firmware; this build has "
-           "no PUF support (WiSeConnect 4.1.2): install the key again</b>";
+    return "<b>locked to a chip that is not this one, or stored as a PUF key "
+           "code by earlier firmware (this build has no PUF support): "
+           "install the key again</b>";
   case MLRS_KEY_STORE_PLAIN:
-    return "in flash in clear (this build has no PUF support: WiSeConnect "
-           "4.1.2 ships no PUF driver)";
+    return "in flash in clear: this chip's key wrap is not usable (Silicon "
+           "Labs: wrapped keys need security enabled on the module)";
 #endif
   default:
     return "no key stored";

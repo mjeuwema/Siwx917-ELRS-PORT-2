@@ -453,6 +453,17 @@ static void hkdf_sha256(const uint8_t *ikm, size_t ikm_len, const char *info,
   memset(t, 0, sizeof(t));
 }
 
+/* IV the key was wrapped with; using the wrapped key needs the same one.
+ * (It used to be built differently here than in wrap_key_hw(), so on a chip
+ * where the wrap works the cross-check failed and frames fell back to
+ * software.) */
+[[maybe_unused]] static void wrap_iv_from_salt(const uint8_t salt[4],
+                                               uint8_t iv[16]) {
+  memset(iv, 0, 16);
+  memcpy(iv, "mLRSwrap", 8);
+  memcpy(iv + 8, salt, MLRS_GCM_SALT_LEN);
+}
+
 #if defined(MLRS_HAVE_SI91X_GCM)
 static bool siw917_gcm(const mlrs_gcm_ctx_t *ctx, sl_si91x_gcm_type_t op,
                        const uint8_t iv[12], const uint8_t *aad, size_t aad_len,
@@ -477,7 +488,7 @@ static bool siw917_gcm(const mlrs_gcm_ctx_t *ctx, sl_si91x_gcm_type_t op,
   if (ctx->key_wrapped) {
     cfg.key_config.b0.key_type = SL_SI91X_WRAPPED_KEY;
     cfg.key_config.b0.wrap_iv_mode = SL_SI91X_WRAP_IV_CBC_MODE;
-    memcpy(cfg.key_config.b0.wrap_iv, ctx->salt, MLRS_GCM_SALT_LEN);
+    wrap_iv_from_salt(ctx->salt, cfg.key_config.b0.wrap_iv);
     memcpy(cfg.key_config.b0.key_buffer, ctx->wrapped_key, MLRS_GCM_KEY_LEN);
   } else {
     cfg.key_config.b0.key_type = SL_SI91X_TRANSPARENT_KEY;
@@ -495,8 +506,7 @@ static bool wrap_key_hw(const uint8_t key[32], const uint8_t salt[4],
   cfg.key_type = SL_SI91X_TRANSPARENT_KEY;
   cfg.key_size = 32;
   cfg.wrap_iv_mode = SL_SI91X_WRAP_IV_CBC_MODE;
-  memcpy(cfg.wrap_iv, "mLRSwrap", 8);
-  memcpy(cfg.wrap_iv + 8, salt, 4);
+  wrap_iv_from_salt(salt, cfg.wrap_iv);
   memcpy(cfg.key_buffer, key, 32);
   return sl_si91x_wrap(&cfg, wrapped) == SL_STATUS_OK;
 }
