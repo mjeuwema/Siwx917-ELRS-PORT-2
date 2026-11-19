@@ -16,6 +16,7 @@ extern "C" {
 uint32_t lr1121_hal_get_dio1_edge_sequence(void);
 uint32_t lr1121_hal_get_dio2_edge_sequence(void);
 }
+#include "siw917_radio_timing.h"
 
 static inline uint32_t SIW917_ELRS_RAMFUNC_ATTR
 siw917Lr2021DioEdgeSequence(SX12XX_Radio_Number_t radioNumber) {
@@ -498,6 +499,7 @@ LR1121Driver::LR1121Driver() : SX12xxDriverCommon() {
   txInProgress = false;
   txArmDioSequence = 0;
   txArmDioSequence2 = 0;
+  txPendingRadios = 0;
   lastTxStartSuccessful = false;
   autoRxAfterTxArmed = false;
   pwrCurrentLF = 0;
@@ -2058,6 +2060,7 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnbISR() {
   DBGLN("TOA: %d", endTX - beginTX);
 #endif
   txInProgress = false;
+  txPendingRadios = 0;
 #if defined(SIW917_ELRS_LR2021_AUTO_RX_AFTER_TX) &&                            \
     SIW917_ELRS_LR2021_AUTO_RX_AFTER_TX
   if (autoRxAfterTxArmed) {
@@ -2194,6 +2197,7 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
   // Keep the telemetry launch path to FIFO + SetTx. The transmitter has
   // already opened a short receive window for this slot.
   txInProgress = false;
+  txPendingRadios = 0;
   rxContinuousActive = false;
 
   bool txCommandsOk = false;
@@ -2217,6 +2221,9 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
       txArmDioSequence =
           siw917Lr2021DioEdgeSequence(SX12XX_Radio_1);
       txArmDioSequence2 = siw917Lr2021DioEdgeSequence(SX12XX_Radio_2);
+      // Both radios transmit: the slot ends at the later TX_DONE. Recorded
+      // before the first SetTx so radio 1 finishing early still waits.
+      txPendingRadios = SIW917_TX_GATE_RADIO_1 | SIW917_TX_GATE_RADIO_2;
       txInProgress = true;
     }
     const bool radio1TxOk =
@@ -2225,6 +2232,7 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
                             SX12XX_Radio_1);
     if (!radio1TxOk) {
       txInProgress = false;
+      txPendingRadios = 0;
     }
     const bool radio2FifoOk = hal.WriteCommandFastRetry(
         LR20XX_CMD_WRITE_RADIO_TX_FIFO, outBufferGemini, PayloadLength,
@@ -2241,6 +2249,8 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
     if (fifoOk) {
       txArmDioSequence = siw917Lr2021DioEdgeSequence(SX12XX_Radio_1);
       txArmDioSequence2 = siw917Lr2021DioEdgeSequence(SX12XX_Radio_2);
+      txPendingRadios = siw917_tx_gate_mask((uint8_t)radioNumber,
+                                            GPIO_PIN_NSS_2 != UNDEF_PIN);
       txInProgress = true;
     }
     txCommandsOk =
@@ -2252,6 +2262,7 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
   lastTxStartSuccessful = txCommandsOk;
   if (!txCommandsOk) {
     txInProgress = false;
+    txPendingRadios = 0; // nothing left to wait for
 #if defined(TARGET_TX)
     // Nothing went on air, so no TX_DONE will come: complete the slot now so
     // upstream clears busyTransmitting and hops on schedule (packet lost).
@@ -2563,6 +2574,7 @@ LR1121Driver::RXnbFromTxDone() {
   rxContinuousActive = hal.WriteCommandFastRetry(
       LR20XX_RADIO_SET_RX, timeout, sizeof(timeout), SX12XX_Radio_All);
   txInProgress = false;
+  txPendingRadios = 0;
 }
 
 bool SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR
@@ -2723,19 +2735,33 @@ LR1121Driver::IsrCallback(SX12XX_Radio_Number_t radioNumber) {
       dioEdgeSequence != (radioNumber == SX12XX_Radio_2
                               ? instance->txArmDioSequence2
                               : instance->txArmDioSequence);
+  // The fast path takes the edge as TX_DONE without reading the IRQ status.
+  // That is only sound for a radio this TX actually started: a transmitting
+  // radio has no other enabled IRQ source. An edge from the other radio (idle
+  // in single-radio TX) goes through the status read below instead.
+  const uint8_t fastRadioBit = radioNumber == SX12XX_Radio_2
+                                   ? SIW917_TX_GATE_RADIO_2
+                                   : SIW917_TX_GATE_RADIO_1;
   const bool useFastTxDone =
       instance->txInProgress && freshTxEdge &&
+      siw917_tx_gate_is_pending(&instance->txPendingRadios, fastRadioBit) &&
       ((instance->useFSK && SIW917_ELRS_LR2021_GFSK_TXDONE_FAST_PATH) ||
        (!instance->useFSK && SIW917_ELRS_LR2021_LORA_TXDONE_FAST_PATH));
   if (useFastTxDone) {
     LR1121_ISR_STAT_INC(isrCallCount);
     LR1121_ISR_STAT_INC(txDoneCount);
     LR1121_ISR_STAT_SET(lastIrqStatus, LR1121_IRQ_TX_DONE);
-    instance->processingPacketRadio = radioNumber;
 
     // Keep the fast path upstream-shaped: deassert the level-held DIO source
     // before SetRx so the next RX_DONE can create a fresh rising edge.
     instance->ClearIrqStatusMask(LR1121_IRQ_TX_DONE, radioNumber);
+    if (siw917_tx_gate_done(&instance->txPendingRadios, fastRadioBit) ==
+        SIW917_TX_GATE_WAIT) {
+      // The other radio is still on air; its TX_DONE completes the slot.
+      // Hopping or SetRx now would cut its packet short.
+      return;
+    }
+    instance->processingPacketRadio = radioNumber;
     instance->TXnbISR();
     return;
   }
@@ -2782,6 +2808,15 @@ void SIW917_ELRS_RAMFUNC_ATTR LR1121Driver::IsrCallbackWithStatus(
 
   if (irqStatus & LR1121_IRQ_TX_DONE) {
     LR1121_ISR_STAT_INC(txDoneCount);
+    // GetIrqStatus already cleared this radio. If the other radio of a
+    // two-radio TX is still on air, wait for its TX_DONE (see fast path).
+    if (siw917_tx_gate_done(&instance->txPendingRadios,
+                            radioNumber == SX12XX_Radio_2
+                                ? SIW917_TX_GATE_RADIO_2
+                                : SIW917_TX_GATE_RADIO_1) ==
+        SIW917_TX_GATE_WAIT) {
+      return;
+    }
     // Clear the paired radio before RXnb() re-arms both radios. Otherwise the
     // level-held TX_DONE line on radio 2 can leave a stale DIO stage pass and
     // steal time from the next receive window.

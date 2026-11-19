@@ -120,9 +120,8 @@ Fixed, both roles unless noted:
 | LR2021 (no FEM) | HF power could be programmed to 13 dBm (LR20xx max 12) | Capped at 12 |
 | Dev-kit TX (LR1121) | mLRS 99-byte frames overflowed upstream's 32-byte TX/RX and 16-byte RX buffers on every packet | Header overrides + generated-source patch to 128 bytes |
 
-Not fixed (need a design decision or hardware to test):
-
-- RX first SYNC heard by both radios can be processed twice in task context, rewinding the nonce one slot.
+The first SYNC being processed twice (once per radio) was fixed on 2026-11-19;
+see "Dual-radio timing fixes" at the end.
 
 ## mLRS GCM counters (2026-11-12)
 
@@ -198,10 +197,10 @@ press "Install". Both pages should then show the same key ID.
 Host tests: `tests/mlrs_gcm_counter/run.cmd` and `tests/mlrs_key_web/run.cmd`
 (MSVC), both pass on both branches.
 
-Still open (need hardware): the first SYNC heard by both radios can be
-processed twice; in Gemini the first TX_DONE re-arms both radios; the fast
-TX_DONE path takes any fresh DIO edge as TX_DONE; The BLE companion app could carry the
-same key provisioning later; not done.
+The three dual-radio timing items that were open here (SYNC processed twice,
+first TX_DONE re-arming both radios, fast TX_DONE on any DIO edge) were fixed
+on 2026-11-19; see "Dual-radio timing fixes" at the end. The BLE companion app
+could carry the same key provisioning later; not done.
 
 ## Quick fixes (2026-11-12)
 
@@ -422,3 +421,32 @@ Checked: all presets build; a compile-time check with each build's own flags
 confirms the Gemini builds get the SiWG917M common-flash target, the external
 32 kHz oscillator on UULP_GPIO_3 (NWP sleep clock BIT 23) and the integrated
 switch, and the dev-kit builds are unchanged; the radio hot path is still in RAM. Not run on hardware.
+
+## Dual-radio timing fixes (2026-11-19)
+
+Three faults in the two-radio (Gemini/diversity) path of the LR2021 build, on
+the 4.1.2 branches. The logic is in `src/siw917_radio_timing.h`, used by the
+LR2021 driver (RX: `src/elrs_cpp_lr2021/lib/LR1121Driver/LR1121.cpp`, TX:
+`src/lr2021_radio/LR1121.cpp`) and the receiver (`src/elrs_cpp_lr2021/elrs_main.cpp`).
+
+| Fault | Effect | Fix |
+|---|---|---|
+| With both radios transmitting, the first TX_DONE completed the slot | The TX-done handler ran (SetRx on both radios on the RX; hop/receive on the TX) while the second radio, started later, was still on air, cutting its packet short | The driver records which radios each `TXnb()` started (`txPendingRadios`) and completes the slot at the last TX_DONE |
+| The fast TX_DONE path took any new DIO edge as TX_DONE, without reading the IRQ status | An edge from the radio that was not transmitting ended the slot early | The fast path is taken only for a radio this TX started; any other edge goes through the IRQ status read |
+| The first SYNC, heard by both radios, was processed once per radio | The timer could tick between the two copies, so the second read as a nonce mismatch: nonce set back one slot and the tentative connection restarted | A SYNC with the nonce and FHSS index just handled, within 8 packet intervals, is dropped (dual-radio boards only; the nonce repeats only every 256 packets) |
+
+If the second TX_DONE never arrives, the existing recovery still ends the
+slot: the RX's TX_DONE watchdog, and on the TX the check at the next `TXnb()`.
+Completion now waits for the later radio, so receive is re-armed later by the
+start skew between the two radios (the second radio's FIFO write and SetTx).
+
+Not changed: the dev-kit LR1121 build (`src/elrs_cpp`; it has no fast
+TX_DONE path, but the other two faults were not looked at there), and the
+`SIW917_ELRS_RX_FIRST_TXDONE` option (off). One narrow
+case remains in the fast path: an RX_DONE landing on a radio in the few
+microseconds between the edge-count sample and its SetTx would still read as
+TX_DONE (one short telemetry packet).
+
+Host test: `tests/radio_timing/run.cmd` (MSVC) covers the gate in both
+completion orders, single-radio TX, untracked edges, and SYNC duplicates
+including the microsecond-counter wrap. All presets build. Not run on hardware.
