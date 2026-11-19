@@ -126,6 +126,9 @@ private:
   volatile bool txInProgress;
   volatile uint32_t txArmDioSequence;  // radio 1 DIO edge count at TX arm
   volatile uint32_t txArmDioSequence2; // radio 2
+  // Radios started by the current TXnb() that have not reported TX_DONE yet
+  // (SX12XX_Radio_1 / _2 bits). See siw917_radio_timing.h.
+  volatile uint8_t txPendingRadios;
   volatile bool lastTxStartSuccessful;
   volatile bool autoRxAfterTxArmed;
   bool modeSupportsFei;

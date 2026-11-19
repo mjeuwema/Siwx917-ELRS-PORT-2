@@ -40,6 +40,7 @@
 #include "telemetry_protocol.h"
 #include "msptypes.h"
 #include "siw917_elrs_timing.h"
+#include "siw917_radio_timing.h"
 #include "mlrs_ota.h"
 
 // Standard includes
@@ -377,6 +378,7 @@ static volatile uint8_t dataUlLastFrameLen = 0;
 static volatile uint32_t crcFailTypeCount[4] = {};
 static volatile uint32_t crcPassTypeCount[4] = {};
 static volatile uint32_t rxLqCurrentSetSkipCount = 0;
+[[maybe_unused]] static volatile uint32_t rxSyncDuplicateCount = 0;
 #if SIW917_ELRS_PACKET_STATS_DIAG
 #define ELRS_PACKET_STAT_INC(var_) ((var_)++)
 #define ELRS_PACKET_STAT_SET(var_, value_) ((var_) = (value_))
@@ -3287,6 +3289,25 @@ ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s const *const otaSync) {
       !isSupportedRFRate(proposedRateIndex)) {
     DBGLN("Unsupported rate %u", (unsigned)proposedRateEnum);
     return false;
+  }
+
+  // Both radios hear the same SYNC and each copy lands here. The timer can
+  // tick between them, so the second copy used to read as a nonce mismatch
+  // and set the nonce back one slot (and restart the tentative connection).
+  // The TX's nonce moves every packet, so the same nonce and FHSS index
+  // again within a few intervals is that same packet: already handled.
+  {
+    static siw917_sync_dedupe_t syncDedupe = {};
+    const uint32_t intervalUs =
+        ExpressLRS_currAirRate_Modparams != nullptr
+            ? (uint32_t)ExpressLRS_currAirRate_Modparams->interval
+            : 20000U;
+    if (isDualRadio() &&
+        siw917_sync_dedupe_check(&syncDedupe, otaSync->nonce,
+                                 otaSync->fhssIndex, micros(), intervalUs)) {
+      ELRS_PACKET_STAT_INC(rxSyncDuplicateCount);
+      return false;
+    }
   }
 
   LastSyncPacket = now;
