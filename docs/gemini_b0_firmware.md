@@ -298,6 +298,7 @@ What changed, and why:
   keep the mLRS key in flash in clear, and `/mlrs-key` says so. A key stored
   as a PUF key code by the 3.5.2 firmware shows as unreadable, and mLRS stays
   off (no silent weak key) until the key is installed again at `/mlrs-key`.
+  (Since 2026-11-19 these branches lock the key with the chip's key wrap instead where that works; see "mLRS key under key wrap" at the end.)
 - **RAM hot path.** The 4.1.2 linker script has no `.ramfunc` input section
   (3.5.2 put it in `.data`). `SIW917_ELRS_RAMFUNC_ATTR` now uses
   `text_application_ram`, which `startup_si91x.c` copies to RAM
@@ -450,3 +451,59 @@ TX_DONE (one short telemetry packet).
 Host test: `tests/radio_timing/run.cmd` (MSVC) covers the gate in both
 completion orders, single-radio TX, untracked edges, and SYNC duplicates
 including the microsecond-counter wrap. All presets build. Not run on hardware.
+
+## mLRS key under key wrap (2026-11-19)
+
+WiSeConnect 4.1.2 has no PUF driver, so these branches kept the mLRS key in
+flash in clear. `src/mlrs_key_store.c` now locks it with the chip's key-wrap
+service when that works.
+
+The wrap is one-way: a wrapped key can be used by the chip's crypto engine but
+not read back, and the firmware needs the key's value (session keys are derived
+from it). So the key is not stored wrapped itself:
+
+1. A random 256-bit key-encryption key (KEK) is made with the TRNG.
+2. The KEK is wrapped (`sl_si91x_wrap`, CBC, random IV).
+3. The chip encrypts the mLRS key with AES-256-GCM using the wrapped KEK.
+4. Flash gets NVM3 object 9: wrap IV, wrapped KEK, GCM nonce, ciphertext, tag
+   (112 bytes). The KEK in clear exists only in RAM during step 2 to 3.
+
+Reading the key back is one GCM decrypt by the chip with the wrapped KEK; the
+tag is checked. A flash dump holds nothing usable off the chip, and a copied
+image reads as "unreadable" on another chip, as with the PUF.
+
+**It depends on the chip.** Silicon Labs' header says of wrapped keys: "To use
+the wrapped keys, security should be enabled in the module". Whether the Veda
+SL917 as shipped allows it is not known until a board runs. The store refuses
+to lock, and keeps the key in clear as before, when any of these holds:
+
+- the TRNG fails or returns zeros (no guessable KEK),
+- the wrap call fails, or returns the key unchanged,
+- the engine gives the same result with the stored bytes used as a plain key
+  (it is not unwrapping, so the flash copy would be the real key),
+- the record does not decrypt back to the key.
+
+`/mlrs-key` shows which case applies: "locked to this chip (encrypted under a
+chip-wrapped key...)" or "in flash in clear: this chip's key wrap is not
+usable". What the firmware cannot tell is whether the chip's wrapping key is
+unique to the chip; that is Silicon Labs' design, not checked here.
+
+Other behaviour:
+
+- A key in clear is moved under the lock the first time it is read (same as
+  the PUF migration; the old bytes stay in flash until NVM3 reuses the page).
+- A PUF key code written by 3.5.2 firmware (object 8) still reads as
+  unreadable; installing the key again replaces it.
+- The 3.5.2 branches are unchanged and still use the PUF. A wrap record is
+  unreadable to them, so going back from 4.1.2 to 3.5.2 needs the key
+  installed again.
+
+Also fixed: the hardware GCM path built the wrap IV differently when using a
+wrapped session key than when wrapping it (`mlrs_aes_gcm.cpp`). On a chip where
+the wrap works, the start-up cross-check would have failed and every frame
+would have used software AES. Both places now use one function.
+
+Host tests: `tests/mlrs_key_store/run_wrap.cmd` (model chip: locked storage,
+fresh randomness per seal, other chip, tampering, migration, the refusal
+cases above, PUF record from 3.5.2, over-long engine response) and the
+existing `run.cmd` for the PUF build. Not run on hardware.
