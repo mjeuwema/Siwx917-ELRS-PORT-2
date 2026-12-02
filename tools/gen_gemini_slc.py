@@ -1,28 +1,37 @@
-"""Generate the Gemini B0 SDK project (gemini_b0/) from the dev-kit slcp.
+"""Generate the Gemini SDK projects (gemini_b0/, gemini_qfn/) from the dev-kit slcp.
 
 The root wifi_gspi_merged.slcp targets the SiWG917 dev kit (SIWG917Y111MGABA
-on BRD2708A). Gemini B0 carries an Ezurio Veda SL917: a SiWG917M chip with
-in-package common flash, no PSRAM and an integrated RF T/R switch. The module
-has no 32 kHz source of its own (only the 40 MHz clock is inside); the board's
-oscillator Y101 (SiT1533, fitted) drives UULP_VBAT_GPIO_3, as on the dev kit.
-This script writes gemini_b0/wifi_gspi_merged.slcp from the root slcp with:
+on BRD2708A). Both Gemini boards carry a SiWG917M chip with in-package common
+flash, no PSRAM, and use the chip's integrated RF T/R switch. They differ in
+the 32 kHz clock:
 
-  - SIWG917M111MGTBA on BRD4338A: the Silicon Labs board with that chip,
-    common flash and no PSRAM; same flash and RAM map as the dev kit
-  - si91x_32kHz_external_oscillator: the 32 kHz oscillator on UULP_GPIO_3.
-    The dev kit's Y-module target gets it from its OPN component; the
-    M-chip target does not.
+  gemini_b0   Ezurio Veda SL917 module. The module has no 32 kHz source of its
+              own (only the 40 MHz clock is inside); the board's oscillator
+              Y101 (SiT1533, fitted) drives UULP_VBAT_GPIO_3, as on the dev
+              kit. Component si91x_32kHz_external_oscillator (the dev kit's
+              Y-module target gets it from its OPN component; the M-chip
+              target does not).
+  gemini_qfn  Bare SiWG917M111MGTBA (hardware/gemini_rx_tx_qfn). No 32 kHz
+              source at all: crystal Y101 is unfitted and UULP_VBAT_GPIO_3 is
+              unconnected. Component sl_si91x_lf_fsm_clock_selection with RC
+              selected in gemini_qfn/config/sl_si91x_lf_fsm_clock_sel.h (the
+              M4 default without it is the 32 kHz crystal).
 
-then runs slc generate there and rewrites the generated
-gemini_b0/cmake_gcc/wifi_gspi_merged.cmake so its relative paths are
+For each board this script writes <board>/wifi_gspi_merged.slcp from the root
+slcp with SIWG917M111MGTBA on BRD4338A (the Silicon Labs board with that
+chip, common flash and no PSRAM; same flash and RAM map as the dev kit) and
+the clock component above, runs slc generate there, and rewrites the
+generated <board>/cmake_gcc/wifi_gspi_merged.cmake so its relative paths are
 relative to that file. cmake_gcc/CMakeLists.txt includes it when
-SIW917_BOARD=gemini_b0.
+SIW917_BOARD=<board>.
 
-slc keeps existing files in gemini_b0/config/, except pin_config.h, which it
+slc keeps existing files in <board>/config/, except pin_config.h, which it
 rebuilds from the .pintool: this script restores it from config/pin_config.h
-(the hand-added routes are the same on both boards).
+(the hand-added routes are the same on all boards). A new gemini_qfn/config
+starts as a copy of gemini_b0/config, so the project's values carry over.
 
-usage: python tools/gen_gemini_slc.py [--slc PATH] [--sdk PATH] [--wiseconnect PATH]
+usage: python tools/gen_gemini_slc.py [--board gemini_b0|gemini_qfn|all]
+                                      [--slc PATH] [--sdk PATH] [--wiseconnect PATH]
 """
 import argparse
 import os
@@ -41,10 +50,18 @@ DEFAULTS = {
 }
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-OUT = os.path.join(ROOT, 'gemini_b0')
+
+# board -> (32 kHz clock component, config files that belong to the other choice)
+BOARDS = {
+    'gemini_b0': ('si91x_32kHz_external_oscillator', ['sl_si91x_lf_fsm_clock_sel.h']),
+    'gemini_qfn': ('sl_si91x_lf_fsm_clock_selection', ['sl_si91x_external_oscillator.h']),
+}
+LF_FSM_HEADER = 'sl_si91x_lf_fsm_clock_sel.h'
+LF_FSM_RC_LINE = ('#define LF_FSM_CLOCK_SELECTION RC_KHZ_CLK_SEL'
+                  ' // Gemini QFN: no 32 kHz crystal or oscillator fitted')
 
 
-def gemini_slcp(text):
+def gemini_slcp(text, clock_component):
     t = text.replace('\r\n', '\n')
 
     def swap(old, new):
@@ -62,7 +79,7 @@ def gemini_slcp(text):
     if anchor not in t:
         sys.exit('wiseconnect_common not found in the root slcp')
     t = t.replace(anchor, anchor + '- package: wiseconnect3_sdk\n  vendor: silabs\n'
-                  '  id: si91x_32kHz_external_oscillator\n', 1)
+                  '  id: ' + clock_component + '\n', 1)
     # Paths are relative to the slcp; this one sits one level down.
     t = re.sub(r'(?m)^(\s*-?\s*path: )(?!wifi_gspi_merged\.slpb$)(.+)$',
                lambda m: m.group(1) + ('..' if m.group(2) == '.' else '../' + m.group(2)), t)
@@ -79,44 +96,73 @@ def fix_cmake(path):
     open(path, 'w', encoding='utf-8', newline='\n').write(t)
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    for k in ('slc', 'sdk', 'wiseconnect', 'java'):
-        ap.add_argument('--' + k, default=DEFAULTS[k])
-    a = ap.parse_args()
+def select_rc(path):
+    """Set the M4 LF-FSM clock to RC in the lf_fsm config header."""
+    t = open(path, encoding='utf-8').read()
+    t, n = re.subn(r'(?m)^#define LF_FSM_CLOCK_SELECTION\b.*$', LF_FSM_RC_LINE, t)
+    if n != 1:
+        sys.exit('%s: expected one LF_FSM_CLOCK_SELECTION define, found %d' % (path, n))
+    open(path, 'w', encoding='utf-8', newline='\n').write(t)
 
-    os.makedirs(OUT, exist_ok=True)
+
+def generate(board, a):
+    clock_component, foreign_config = BOARDS[board]
+    out = os.path.join(ROOT, board)
+    cfg = os.path.join(out, 'config')
+    if not os.path.isdir(cfg):
+        # Start from Gemini B0's values (AP name, UART DMA and routes, timers).
+        base = os.path.join(ROOT, 'gemini_b0', 'config')
+        if not os.path.isdir(base):
+            sys.exit('gemini_b0/config is missing: generate gemini_b0 first')
+        shutil.copytree(base, cfg)
+    for f in foreign_config:
+        p = os.path.join(cfg, f)
+        if os.path.exists(p):
+            os.remove(p)
+
     src = open(os.path.join(ROOT, 'wifi_gspi_merged.slcp'), encoding='utf-8').read()
-    open(os.path.join(OUT, 'wifi_gspi_merged.slcp'), 'w', encoding='utf-8',
-         newline='\n').write(gemini_slcp(src))
+    open(os.path.join(out, 'wifi_gspi_merged.slcp'), 'w', encoding='utf-8',
+         newline='\n').write(gemini_slcp(src, clock_component))
     for f in ('wifi_gspi_merged.pintool', 'wifi_gspi_merged.slpb'):
-        shutil.copyfile(os.path.join(ROOT, f), os.path.join(OUT, f))
+        shutil.copyfile(os.path.join(ROOT, f), os.path.join(out, f))
 
     env = dict(os.environ)
     env['PATH'] = a.java + os.pathsep + env.get('PATH', '')
     r = subprocess.run([a.slc, 'generate', '-p', 'wifi_gspi_merged.slcp',
                         '--sdk-package-path', a.sdk + ',' + a.wiseconnect,
                         '-o', 'cmake', '-tlcn', 'gcc', '-nocp'],
-                       cwd=OUT, env=env)
+                       cwd=out, env=env)
     if r.returncode != 0:
-        sys.exit('slc generate failed (%d)' % r.returncode)
+        sys.exit('slc generate failed for %s (%d)' % (board, r.returncode))
 
-    fix_cmake(os.path.join(OUT, 'cmake_gcc', 'wifi_gspi_merged.cmake'))
+    fix_cmake(os.path.join(out, 'cmake_gcc', 'wifi_gspi_merged.cmake'))
     shutil.copyfile(os.path.join(ROOT, 'config', 'pin_config.h'),
-                    os.path.join(OUT, 'config', 'pin_config.h'))
+                    os.path.join(cfg, 'pin_config.h'))
+    if clock_component == 'sl_si91x_lf_fsm_clock_selection':
+        select_rc(os.path.join(cfg, LF_FSM_HEADER))
     # Unused here: the build runs from cmake_gcc/, and main.c is shared.
     for f in ('main.c', 'AGENTS.md', 'autogen/AGENTS-SLAB.md',
               'cmake_gcc/CMakeLists.txt', 'cmake_gcc/CMakePresets.json',
               'cmake_gcc/toolchain.cmake', 'cmake_gcc/autogen_toolchain.cmake',
               'cmake_gcc/readme.md'):
-        p = os.path.join(OUT, f)
+        p = os.path.join(out, f)
         if os.path.exists(p):
             os.remove(p)
-    for dp, _, fs in os.walk(os.path.join(OUT, 'config')):
+    for dp, _, fs in os.walk(cfg):
         for f in fs:
             if f.endswith('.bak'):
                 os.remove(os.path.join(dp, f))
-    print('gemini_b0 generated')
+    print(board + ' generated')
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--board', default='all', choices=sorted(BOARDS) + ['all'])
+    for k in ('slc', 'sdk', 'wiseconnect', 'java'):
+        ap.add_argument('--' + k, default=DEFAULTS[k])
+    a = ap.parse_args()
+    for board in (sorted(BOARDS) if a.board == 'all' else [a.board]):
+        generate(board, a)
 
 
 if __name__ == '__main__':

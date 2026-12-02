@@ -16,17 +16,20 @@ project(
 # repo root) or Gemini B0's (SIWG917M111MGTBA on BRD4338A with the external
 # 32 kHz oscillator, generated in gemini_b0/ by tools/gen_gemini_slc.py).
 set(SIW917_BOARD "devkit" CACHE STRING
-    "Target board: devkit (SiW917 kit + radio modules) or gemini_b0 (Gemini RX/TX B0)")
-set_property(CACHE SIW917_BOARD PROPERTY STRINGS devkit gemini_b0)
+    "Target board: devkit (SiW917 kit + radio modules) gemini_b0 (Gemini RX/TX B0, Veda module) or gemini_qfn (Gemini RX/TX, bare QFN)")
+set_property(CACHE SIW917_BOARD PROPERTY STRINGS devkit gemini_b0 gemini_qfn)
 
 # Include the definition of the slc target, which contains the content of the
 # SLC project for the selected board.
-if(SIW917_BOARD STREQUAL "gemini_b0")
-    include(${CMAKE_CURRENT_LIST_DIR}/../gemini_b0/cmake_gcc/wifi_gspi_merged.cmake)
+# gemini_qfn: the same chip target with the 32 kHz clocks on RC (gemini_qfn/).
+set(SIW917_BOARD_IS_GEMINI OFF)
+if(SIW917_BOARD STREQUAL "gemini_b0" OR SIW917_BOARD STREQUAL "gemini_qfn")
+    set(SIW917_BOARD_IS_GEMINI ON)
+    include(${CMAKE_CURRENT_LIST_DIR}/../${SIW917_BOARD}/cmake_gcc/wifi_gspi_merged.cmake)
 elseif(SIW917_BOARD STREQUAL "devkit")
     include(wifi_gspi_merged.cmake)
 else()
-    message(FATAL_ERROR "Unknown SIW917_BOARD '${SIW917_BOARD}' (devkit or gemini_b0)")
+    message(FATAL_ERROR "Unknown SIW917_BOARD '${SIW917_BOARD}' (devkit, gemini_b0 or gemini_qfn)")
 endif()
 
 # Keep the flight-controller CRSF/MAVLink serial path off the byte-IRQ path.
@@ -82,11 +85,14 @@ if(ELRS_CPP_DIR MATCHES "elrs_cpp_lr2021/?$")
     # e.g. SetRx 0x020C instead of LR1121's 0x0209.
     target_compile_definitions(slc PUBLIC SIW917_ELRS_RADIO_LR2021=1)
 endif()
-if(SIW917_BOARD STREQUAL "gemini_b0")
+if(SIW917_BOARD_IS_GEMINI)
     # PUBLIC on slc reaches both the SDK/C objects and the C++ executable, so
     # the C radio helper and the C++ driver agree on the radio topology.
     target_compile_definitions(slc PUBLIC SIW917_BOARD_GEMINI_B0=1)
-    message(STATUS "Board profile: Gemini RX/TX B0 (dual LR2021, shared TCXO, 2.4 GHz FEM)")
+    if(SIW917_BOARD STREQUAL "gemini_qfn")
+        target_compile_definitions(slc PUBLIC SIW917_BOARD_GEMINI_QFN=1)
+    endif()
+    message(STATUS "Board profile: Gemini RX/TX (${SIW917_BOARD}: dual LR2021, shared TCXO, 2.4 GHz FEM)")
 endif()
 
 set(SIW917_BLE_SDK_SOURCES
@@ -168,8 +174,8 @@ set(ELRS_CPP_SOURCES
     "${ELRS_CPP_LIB_DIR}/rx-crsf/SiW917RXEndpoint.cpp"
 )
 
-if(SIW917_BOARD STREQUAL "gemini_b0" AND NOT ELRS_CPP_DIR MATCHES "elrs_cpp_lr2021/?$")
-    message(FATAL_ERROR "gemini_b0 needs ELRS_CPP_DIR=../src/elrs_cpp_lr2021")
+if(SIW917_BOARD_IS_GEMINI AND NOT ELRS_CPP_DIR MATCHES "elrs_cpp_lr2021/?$")
+    message(FATAL_ERROR "${SIW917_BOARD} needs ELRS_CPP_DIR=../src/elrs_cpp_lr2021")
 endif()
 list(APPEND ELRS_CPP_SOURCES "../src/mlrs_ota/mlrs_ota.cpp")
 list(APPEND ELRS_CPP_SOURCES "../src/mlrs_ota/mlrs_aes_gcm.cpp")

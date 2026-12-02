@@ -61,6 +61,17 @@
         "ELRS_LR2021_EXTERNAL_TCXO": "ON",
         "ELRS_LR2021_TCXO_STARTUP_MS": "10"
       }
+    },
+    {
+      "name": "gemini_qfn_rx",
+      "displayName": "Gemini RX/TX QFN board: ELRS/mLRS receiver",
+      "inherits": "project_lr2021",
+      "binaryDir": "${sourceDir}/build_gemini_qfn_rx",
+      "cacheVariables": {
+        "SIW917_BOARD": "gemini_qfn",
+        "ELRS_LR2021_EXTERNAL_TCXO": "ON",
+        "ELRS_LR2021_TCXO_STARTUP_MS": "10"
+      }
     }
   ],
   "buildPresets": [
@@ -104,6 +115,15 @@
       "name": "gemini_b0_rx",
       "displayName": "Build Gemini RX/TX B0 receiver",
       "configurePreset": "gemini_b0_rx",
+      "configuration": "base",
+      "targets": [
+        "wifi_gspi_merged"
+      ]
+    },
+    {
+      "name": "gemini_qfn_rx",
+      "displayName": "Build Gemini RX/TX QFN receiver",
+      "configurePreset": "gemini_qfn_rx",
       "configuration": "base",
       "targets": [
         "wifi_gspi_merged"
@@ -173,6 +193,19 @@
         {
           "type": "build",
           "name": "gemini_b0_rx"
+        }
+      ]
+    },
+    {
+      "name": "gemini_qfn_rx",
+      "steps": [
+        {
+          "type": "configure",
+          "name": "gemini_qfn_rx"
+        },
+        {
+          "type": "build",
+          "name": "gemini_qfn_rx"
         }
       ]
     }
