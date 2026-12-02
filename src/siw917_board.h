@@ -12,6 +12,21 @@
  * elrs_config.h), so keep it to plain preprocessor definitions.
  */
 
+/*
+ * Gemini QFN (hardware/gemini_rx_tx_qfn): the same board with a bare
+ * SiWG917M111MGTBA instead of the Veda module. Every firmware signal is on
+ * the same GPIO, so it uses the Gemini B0 profile below. What differs is
+ * outside this file: no 32 kHz source (RC clocks; see siw917_wifi_config.h
+ * and the gemini_qfn SDK target), and the chip's Wi-Fi/BLE crystal trim and
+ * gain offsets are not factory-calibrated as the module's are.
+ */
+#ifndef SIW917_BOARD_GEMINI_QFN
+#define SIW917_BOARD_GEMINI_QFN 0
+#endif
+#if SIW917_BOARD_GEMINI_QFN && !defined(SIW917_BOARD_GEMINI_B0)
+#define SIW917_BOARD_GEMINI_B0 1
+#endif
+
 #ifndef SIW917_BOARD_GEMINI_B0
 #define SIW917_BOARD_GEMINI_B0 0
 #endif
@@ -28,7 +43,11 @@
  *   R1 NSS/BUSY/NRST/IRQ = GPIO_28/29/30/46 (LR2021 DIO11)
  *   R2 NSS/BUSY/NRST/IRQ = GPIO_50/51/49/47 (LR2021 DIO11)
  */
+#if SIW917_BOARD_GEMINI_QFN
+#define SIW917_BOARD_NAME "Gemini RX/TX QFN"
+#else
 #define SIW917_BOARD_NAME "Gemini RX/TX B0"
+#endif
 
 /* Both radios fitted: true diversity, Gemini and crossband rates. */
 #ifndef SIW917_ELRS_SINGLE_LR1121_RX

@@ -20,6 +20,13 @@
  * SIWG917M111MGTBA target alone would select the external switch (BIT 29).
  * The dev kit keeps the SDK defaults, unchanged.
  *
+ * Gemini QFN (bare SiWG917M111MGTBA, hardware/gemini_rx_tx_qfn): same
+ * integrated switch (AN1423 "direct tie"; ULP_GPIO_0/4/5 unconnected), but no
+ * 32 kHz source at all: crystal Y101 is unfitted and UULP_VBAT_GPIO_3 is
+ * unconnected. The sleep clock is the internal RC (both bits clear) and the
+ * M4 LF-FSM runs from RC too (gemini_qfn target). Silicon Labs asks for a
+ * 32 kHz crystal only for power save, which this firmware does not use.
+ *
  * The integrated switch does not support BLE's 8 dBm LP mode; the BLE probe
  * uses power index 30 (0 dBm mode). */
 
@@ -31,10 +38,17 @@ extern "C" {
 
 #if defined(SIW917_BOARD_GEMINI_B0) && SIW917_BOARD_GEMINI_B0
 #define SIW917_FRONT_END_SWITCH_BITS SL_SI91X_EXT_FEAT_FRONT_END_INTERNAL_SWITCH
+#if defined(SIW917_BOARD_GEMINI_QFN) && SIW917_BOARD_GEMINI_QFN
+#ifdef SI91X_32kHz_EXTERNAL_OSCILLATOR
+#error "Gemini QFN has no 32 kHz oscillator: build with the gemini_qfn target"
+#endif
+#define SIW917_SLEEP_CLOCK_BITS 0U /* internal RC */
+#else
 #ifndef SI91X_32kHz_EXTERNAL_OSCILLATOR
 #error "Gemini B0 needs the external 32 kHz oscillator target (gemini_b0/)"
 #endif
 #define SIW917_SLEEP_CLOCK_BITS SL_SI91X_EXT_FEAT_XTAL_CLK /* Y101, UULP_GPIO_3 */
+#endif
 /* sl_wifi_default_ap_configuration with the bits above. */
 const sl_wifi_device_configuration_t *siw917_wifi_ap_config(void);
 #define SIW917_WIFI_AP_CONFIG ((const void *)siw917_wifi_ap_config())

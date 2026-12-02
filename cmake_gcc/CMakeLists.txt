@@ -37,8 +37,8 @@ option(SIW917_ELRS_RADIO_LR2021
     OFF
 )
 set(SIW917_BOARD "devkit" CACHE STRING
-    "Target board: devkit (DK2605A + LR1121 breakout) or gemini_b0 (Gemini RX/TX B0)")
-set_property(CACHE SIW917_BOARD PROPERTY STRINGS devkit gemini_b0)
+    "Target board: devkit (DK2605A + LR1121 breakout) gemini_b0 (Gemini RX/TX B0, Veda module) or gemini_qfn (Gemini RX/TX, bare QFN)")
+set_property(CACHE SIW917_BOARD PROPERTY STRINGS devkit gemini_b0 gemini_qfn)
 set(ELRS_LR2021_EXTERNAL_TCXO OFF CACHE BOOL
     "LR2021 only: shared externally powered 32 MHz TCXO instead of crystals")
 set(ELRS_LR2021_TCXO_STARTUP_MS "10" CACHE STRING
@@ -55,12 +55,15 @@ set(SIW917_ELRS_MAVLINK_DIR
 # kit's SDK project (SIWG917Y111MGABA on BRD2708A, generated in the repo root)
 # or Gemini B0's (SIWG917M111MGTBA on BRD4338A with the external 32 kHz
 # oscillator, generated in gemini_b0/ by tools/gen_gemini_slc.py).
-if(SIW917_BOARD STREQUAL "gemini_b0")
-    include(${CMAKE_CURRENT_LIST_DIR}/../gemini_b0/cmake_gcc/wifi_gspi_merged.cmake)
+# gemini_qfn: the same chip target with the 32 kHz clocks on RC (gemini_qfn/).
+set(SIW917_BOARD_IS_GEMINI OFF)
+if(SIW917_BOARD STREQUAL "gemini_b0" OR SIW917_BOARD STREQUAL "gemini_qfn")
+    set(SIW917_BOARD_IS_GEMINI ON)
+    include(${CMAKE_CURRENT_LIST_DIR}/../${SIW917_BOARD}/cmake_gcc/wifi_gspi_merged.cmake)
 elseif(SIW917_BOARD STREQUAL "devkit")
     include(wifi_gspi_merged.cmake)
 else()
-    message(FATAL_ERROR "Unknown SIW917_BOARD '${SIW917_BOARD}' (devkit or gemini_b0)")
+    message(FATAL_ERROR "Unknown SIW917_BOARD '${SIW917_BOARD}' (devkit, gemini_b0 or gemini_qfn)")
 endif()
 
 # WiSeConnect 4.1.2 (the package folder name comes from slt; see
@@ -958,14 +961,17 @@ endif()
 # LR2021 radio layer and board profile (swaps only the radio stack)
 #=============================================================================
 set(SIW917_LR2021_RADIO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../src/lr2021_radio")
-if(SIW917_BOARD STREQUAL "gemini_b0")
+if(SIW917_BOARD_IS_GEMINI)
     if(NOT SIW917_ELRS_RADIO_LR2021)
-        message(FATAL_ERROR "SIW917_BOARD=gemini_b0 needs SIW917_ELRS_RADIO_LR2021=ON")
+        message(FATAL_ERROR "SIW917_BOARD=${SIW917_BOARD} needs SIW917_ELRS_RADIO_LR2021=ON")
     endif()
     target_compile_definitions(slc PUBLIC SIW917_BOARD_GEMINI_B0=1)
-    message(STATUS "Board profile: Gemini RX/TX B0 (dual LR2021, shared TCXO, 2.4 GHz FEM)")
+    if(SIW917_BOARD STREQUAL "gemini_qfn")
+        target_compile_definitions(slc PUBLIC SIW917_BOARD_GEMINI_QFN=1)
+    endif()
+    message(STATUS "Board profile: Gemini RX/TX (${SIW917_BOARD}: dual LR2021, shared TCXO, 2.4 GHz FEM)")
 elseif(NOT SIW917_BOARD STREQUAL "devkit")
-    message(FATAL_ERROR "Unknown SIW917_BOARD '${SIW917_BOARD}' (devkit or gemini_b0)")
+    message(FATAL_ERROR "Unknown SIW917_BOARD '${SIW917_BOARD}' (devkit, gemini_b0 or gemini_qfn)")
 endif()
 if(SIW917_ELRS_RADIO_LR2021)
     if(NOT (SIW917_ELRS_TARGET_TX AND SIW917_ELRS_USE_UPSTREAM_TX_MAIN))

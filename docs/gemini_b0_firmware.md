@@ -507,3 +507,49 @@ Host tests: `tests/mlrs_key_store/run_wrap.cmd` (model chip: locked storage,
 fresh randomness per seal, other chip, tampering, migration, the refusal
 cases above, PUF record from 3.5.2, over-long engine response) and the
 existing `run.cmd` for the PUF build. Not run on hardware.
+
+## Gemini QFN board target (2026-12-01)
+
+The QFN board (`hardware/gemini_rx_tx_qfn/`, review package of 2026-12-01)
+carries a bare SiWG917M111MGTBA instead of the Veda module. Its netlist was
+compared with the module board's and with `src/siw917_board.h`: every firmware
+signal is on the same GPIO (radio SPI and control pins, DIO11 interrupts,
+DIO7/DIO8 to the RFX2401C, shared TCXO, J3 UART pairs, LED, bind button, debug
+and ISP UARTs). The Wi-Fi/BLE path uses the chip's internal switch with
+ULP_GPIO_0/4/5 unconnected, as the Gemini builds already select.
+
+One thing differs: the board has **no 32 kHz source** (crystal `Y101`
+unfitted, UULP_VBAT_GPIO_3 unconnected). The Gemini B0 target points both
+processors at an oscillator on that pin, so the QFN board has its own target:
+
+| | Gemini B0 (`gemini_b0/`) | Gemini QFN (`gemini_qfn/`) |
+|---|---|---|
+| Chip / board component | SIWG917M111MGTBA / BRD4338A | the same |
+| `SIW917_BOARD` | `gemini_b0` | `gemini_qfn` (defines `SIW917_BOARD_GEMINI_QFN` and the B0 pin profile) |
+| M4 32 kHz | external oscillator on UULP_GPIO_3 | RC (`sl_si91x_lf_fsm_clock_selection`, RC in `gemini_qfn/config/sl_si91x_lf_fsm_clock_sel.h`) |
+| NWP sleep clock, bits 23:22 | bypass on UULP_GPIO_3 (BIT 23) | RC (both clear) |
+| Wi-Fi/BLE RF switch | integrated (BIT 30) | the same |
+
+Build (from `cmake_gcc`): `cmake --workflow --preset tx-gemini-qfn`; image
+`build-tx-gemini-qfn/base/wifi_gspi_merged.rps`. `tools/gen_gemini_slc.py` now
+generates both projects (`--board gemini_b0|gemini_qfn|all`), and
+`siw917_wifi_config.h` refuses a QFN build with the oscillator target and a B0
+build without it.
+
+Not something firmware settles:
+
+- **Wi-Fi/BLE calibration.** The bare chip's 40 MHz crystal trim and gain
+  offsets are not factory-set as the module's are, the crystal is a Murata
+  part and not the one on Silicon Labs' reference boards, and the board has
+  no conducted test port. Until it is calibrated (the SDK ships
+  `examples/snippets/wlan/calibration_app`), Wi-Fi and BLE may be off
+  frequency or weak. The ELRS/mLRS link does not depend on it: the LR2021s
+  run from their own TCXO.
+- **RC sleep clock with Wi-Fi AP and BLE** is untested. Silicon Labs asks for
+  the crystal for power save, which this firmware does not use.
+
+Checked: both QFN presets build; a compile-time check with each build's own
+flags (`tools/check_target.py`, usage in its header) confirms the QFN builds have the SiWG917M common-flash target, no
+external oscillator, LF-FSM on RC, sleep-clock bits 0, the internal switch and
+the Gemini pin profile, and that the B0 and dev-kit builds are unchanged. Not
+run on hardware.
