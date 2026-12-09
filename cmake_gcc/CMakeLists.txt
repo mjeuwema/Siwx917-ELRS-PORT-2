@@ -16,20 +16,27 @@ project(
 # repo root) or Gemini B0's (SIWG917M111MGTBA on BRD4338A with the external
 # 32 kHz oscillator, generated in gemini_b0/ by tools/gen_gemini_slc.py).
 set(SIW917_BOARD "devkit" CACHE STRING
-    "Target board: devkit (SiW917 kit + radio modules) gemini_b0 (Gemini RX/TX B0, Veda module) or gemini_qfn (Gemini RX/TX, bare QFN)")
-set_property(CACHE SIW917_BOARD PROPERTY STRINGS devkit gemini_b0 gemini_qfn)
+    "Target board: devkit (SiW917 kit + radio modules) gemini_b0 (Gemini RX/TX B0, Veda module) gemini_qfn (Gemini RX/TX, bare QFN) or gemini_wio (Wio/Veda prototype)")
+set_property(CACHE SIW917_BOARD PROPERTY STRINGS devkit gemini_b0 gemini_qfn gemini_wio)
 
 # Include the definition of the slc target, which contains the content of the
 # SLC project for the selected board.
 # gemini_qfn: the same chip target with the 32 kHz clocks on RC (gemini_qfn/).
+# gemini_wio: the Veda module side is the module board's, so it uses the
+# gemini_b0 SDK project (external 32 kHz oscillator, Y101 fitted).
 set(SIW917_BOARD_IS_GEMINI OFF)
-if(SIW917_BOARD STREQUAL "gemini_b0" OR SIW917_BOARD STREQUAL "gemini_qfn")
+if(SIW917_BOARD STREQUAL "gemini_b0" OR SIW917_BOARD STREQUAL "gemini_qfn" OR
+   SIW917_BOARD STREQUAL "gemini_wio")
     set(SIW917_BOARD_IS_GEMINI ON)
-    include(${CMAKE_CURRENT_LIST_DIR}/../${SIW917_BOARD}/cmake_gcc/wifi_gspi_merged.cmake)
+    set(SIW917_SDK_PROJECT ${SIW917_BOARD})
+    if(SIW917_BOARD STREQUAL "gemini_wio")
+        set(SIW917_SDK_PROJECT gemini_b0)
+    endif()
+    include(${CMAKE_CURRENT_LIST_DIR}/../${SIW917_SDK_PROJECT}/cmake_gcc/wifi_gspi_merged.cmake)
 elseif(SIW917_BOARD STREQUAL "devkit")
     include(wifi_gspi_merged.cmake)
 else()
-    message(FATAL_ERROR "Unknown SIW917_BOARD '${SIW917_BOARD}' (devkit, gemini_b0 or gemini_qfn)")
+    message(FATAL_ERROR "Unknown SIW917_BOARD '${SIW917_BOARD}' (devkit, gemini_b0, gemini_qfn or gemini_wio)")
 endif()
 
 # Keep the flight-controller CRSF/MAVLink serial path off the byte-IRQ path.
@@ -92,7 +99,15 @@ if(SIW917_BOARD_IS_GEMINI)
     if(SIW917_BOARD STREQUAL "gemini_qfn")
         target_compile_definitions(slc PUBLIC SIW917_BOARD_GEMINI_QFN=1)
     endif()
-    message(STATUS "Board profile: Gemini RX/TX (${SIW917_BOARD}: dual LR2021, shared TCXO, 2.4 GHz FEM)")
+    if(SIW917_BOARD STREQUAL "gemini_wio")
+        # Each Wio-LR2021 powers its own TCXO from VTCXO at 3.0 V (tune 6);
+        # without it the radios have no clock.
+        if(NOT ELRS_LR2021_EXTERNAL_TCXO OR NOT ELRS_LR2021_TCXO_VTUNE STREQUAL "6")
+            message(FATAL_ERROR "gemini_wio needs ELRS_LR2021_EXTERNAL_TCXO=ON and ELRS_LR2021_TCXO_VTUNE=6")
+        endif()
+        target_compile_definitions(slc PUBLIC SIW917_BOARD_GEMINI_WIO=1)
+    endif()
+    message(STATUS "Board profile: Gemini RX/TX (${SIW917_BOARD}; pins and topology in src/siw917_board.h)")
 endif()
 
 set(SIW917_BLE_SDK_SOURCES
@@ -288,6 +303,8 @@ set(ELRS_LR2021_EXTERNAL_TCXO OFF CACHE BOOL
     "Use the externally powered shared 32 MHz TCXO on the custom LR2021 board")
 set(ELRS_LR2021_TCXO_STARTUP_MS "10" CACHE STRING
     "LR2021 external TCXO startup time in milliseconds (1..1000)")
+set(ELRS_LR2021_TCXO_VTUNE "0" CACHE STRING
+    "LR2021 VTCXO supply (SetTcxoMode tune 0..7 = 1.6..3.3 V): 0 for a separately powered TCXO, 6 (3.0 V) for Wio-LR2021")
 set(ELRS_LR2021_DUAL_TCXO_COMPILE_CHECK OFF CACHE BOOL
     "Compile the dual LR2021 TCXO path; NOT a complete custom-board firmware port")
 if(ELRS_LR2021_EXTERNAL_TCXO)
@@ -298,9 +315,13 @@ if(ELRS_LR2021_EXTERNAL_TCXO)
        ELRS_LR2021_TCXO_STARTUP_MS GREATER 1000)
         message(FATAL_ERROR "TCXO startup time must be an integer from 1 to 1000 ms")
     endif()
+    if(NOT ELRS_LR2021_TCXO_VTUNE MATCHES "^[0-7]$")
+        message(FATAL_ERROR "ELRS_LR2021_TCXO_VTUNE must be 0..7")
+    endif()
     target_compile_definitions(wifi_gspi_merged PRIVATE
         ELRS_LR2021_EXTERNAL_TCXO=1
-        ELRS_LR2021_TCXO_STARTUP_MS=${ELRS_LR2021_TCXO_STARTUP_MS})
+        ELRS_LR2021_TCXO_STARTUP_MS=${ELRS_LR2021_TCXO_STARTUP_MS}
+        ELRS_LR2021_TCXO_VTUNE=${ELRS_LR2021_TCXO_VTUNE})
 endif()
 if(ELRS_LR2021_DUAL_TCXO_COMPILE_CHECK)
     if(NOT ELRS_LR2021_EXTERNAL_TCXO)

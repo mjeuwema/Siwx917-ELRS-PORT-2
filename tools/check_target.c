@@ -33,6 +33,18 @@ _Static_assert((SIW917_SLEEP_CLOCK_BITS) == (EXPECT_SC), "NWP sleep clock bits")
 #endif
 #endif
 
+/* Wio/Veda prototype: Gemini B0 SDK target, no 2.4 GHz amplifier. */
+#ifdef EXPECT_WIO
+#if !SIW917_BOARD_GEMINI_WIO || !SIW917_BOARD_GEMINI_B0 || LR2021_HF_FEM_PRESENT ||     !SIW917_BOARD_RGB_LED
+#error "Wio build does not have the Wio profile (Gemini pins, no FEM)"
+#endif
+_Static_assert(ELRS_TX_POWER_2G4_MAX_DBM == 12, "Wio 2.4 GHz cap is not 12 dBm");
+#else
+#if defined(SIW917_BOARD_GEMINI_WIO) && SIW917_BOARD_GEMINI_WIO
+#error "Wio define leaked into another build"
+#endif
+#endif
+
 #if defined(EXPECT_GEMINI) || defined(EXPECT_QFN)
 #if !defined(SIWG917M111MGTBA) || !defined(SLI_SI91X_MCU_COMMON_FLASH_MODE)
 #error "not the SiWG917M common-flash target"

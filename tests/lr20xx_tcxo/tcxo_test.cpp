@@ -1,4 +1,4 @@
-#include "../src/elrs_cpp_lr2021/lib/LR1121Driver/lr20xx_tcxo_startup.h"
+#include "../../src/elrs_cpp_lr2021/lib/LR1121Driver/lr20xx_tcxo_startup.h"
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -120,6 +120,23 @@ int main() {
           result.failure == lr20xx_tcxo::Failure::Errors &&
           result.errors == errors && transport.writes == 5,
           "HF_XOSC or another startup fault accepted/cleared");
+    ++scenarios;
+  }
+  // Wio-LR2021: the module's TCXO runs from VTCXO at 3.0 V (tune 6).
+  for (int radio : {1, 2}) {
+    Mock transport;
+    transport.selected = radio;
+    transport.expected[2][2] = 0x06;
+    check(lr20xx_tcxo::start(transport, radio, 10, noDelay, result, 6) &&
+          transport.writes == 6 && result.failure == lr20xx_tcxo::Failure::None,
+          "3.0 V VTCXO startup failed or sent the wrong tune");
+    ++scenarios;
+  }
+  for (uint8_t tune : {uint8_t(8), uint8_t(0xFF)}) {
+    Mock transport;
+    check(!lr20xx_tcxo::start(transport, 1, 10, noDelay, result, tune) &&
+          result.failure == lr20xx_tcxo::Failure::InvalidTune &&
+          transport.writes == 0, "invalid VTCXO tune issued a command");
     ++scenarios;
   }
   std::cout << "PASS: " << scenarios
