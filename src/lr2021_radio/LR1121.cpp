@@ -570,14 +570,21 @@ bool LR1121Driver::Begin(uint32_t minimumFrequency, uint32_t maximumFrequency) {
   ResetFrontEndCalCache();
 
 #if defined(ELRS_LR2021_EXTERNAL_TCXO) && ELRS_LR2021_EXTERNAL_TCXO
-  // PRAM and version checks above must precede clock configuration. The B37
-  // oscillator is externally powered and shared; configure each clock input
-  // separately without connecting or using either radio's VTCXO supply.
+#ifndef ELRS_LR2021_TCXO_VTUNE
+#define ELRS_LR2021_TCXO_VTUNE 0
+#endif
+#if (ELRS_LR2021_TCXO_VTUNE) < 0 || (ELRS_LR2021_TCXO_VTUNE) > 7
+#error "ELRS_LR2021_TCXO_VTUNE must be 0..7 (LR20xx Table 6-65)"
+#endif
+  // PRAM and version checks above must precede clock configuration. Gemini
+  // boards: one externally powered TCXO shared by both radios, VTCXO unused
+  // (tune 0). Wio-LR2021 modules: each radio powers its own TCXO from VTCXO
+  // (ELRS_LR2021_TCXO_VTUNE=6, 3.0 V). Configure each radio separately.
   const auto startTcxo = [](SX12XX_Radio_Number_t radio) -> bool {
     lr20xx_tcxo::Result result;
     const bool ok = lr20xx_tcxo::start(
         hal, radio, ELRS_LR2021_TCXO_STARTUP_MS,
-        [](uint32_t ms) { delay(ms); }, result);
+        [](uint32_t ms) { delay(ms); }, result, ELRS_LR2021_TCXO_VTUNE);
     printf("LR2021 radio%u external TCXO %s: step=0x%04X status=0x%04X "
            "errors=0x%04X failure=%u\n",
            radio == SX12XX_Radio_1 ? 1U : 2U, ok ? "OK" : "FAILED",

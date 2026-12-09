@@ -553,3 +553,60 @@ flags (`tools/check_target.py`, usage in its header) confirms the QFN builds hav
 external oscillator, LF-FSM on RC, sleep-clock bits 0, the internal switch and
 the Gemini pin profile, and that the B0 and dev-kit builds are unchanged. Not
 run on hardware.
+
+## Gemini Wio/Veda prototype target (2026-12-09)
+
+The Wio/Veda prototype (`hardware/gemini_rx_tx_wio/`, order package of
+2026-12-09) keeps the Veda module board's MCU side and replaces each bare
+LR2021 with a Seeed Wio-LR2021 module. Checked against the schematic netlist:
+
+- Every Veda pin is on the same net as on the module board (compared net by
+  net), so the Gemini B0 pin profile applies: radio SPI and control pins,
+  DIO11 interrupts, J3 UART pairs, LED, bind button, debug and ISP UARTs.
+- The 32.768 kHz oscillator `Y101` is fitted on UULP_GPIO_3, so the
+  `gemini_b0` SDK project (external oscillator) is the right one.
+- Each Wio has its own 32 MHz TCXO powered from its LR2021's VTCXO pin, at
+  3.0 V (Seeed's datasheet: "VTCXO (Internal) 3.0"; frequency drift under
+  1.5 ppm). The shared TCXO of the other Gemini boards is gone.
+- No 2.4 GHz amplifier: the Wio's 2.4G_RF pin goes straight to the diplexer,
+  DIO7/DIO8 are unconnected. Seeed's modules are "Direct-Tie" (no RF switch).
+
+Board target `SIW917_BOARD=gemini_wio` (presets `gemini_wio_rx`,
+`tx-gemini-wio`):
+
+| | Gemini B0 | Gemini Wio/Veda |
+|---|---|---|
+| SDK project | `gemini_b0/` | the same |
+| Pin profile | Gemini B0 | the same (`SIW917_BOARD_GEMINI_WIO` sets `SIW917_BOARD_GEMINI_B0`) |
+| 2.4 GHz amplifier | RFX2401C from DIO7/DIO8, `LR2021_HF_FEM_PRESENT=1` | none, `LR2021_HF_FEM_PRESENT=0` |
+| 2.4 GHz maximum | +20 dBm at the antenna (FEM) | +12 dBm (LR2021 HF PA) |
+| Radio clock | one shared TCXO, VTCXO unused (tune 0, 1.6 V) | one TCXO per Wio, VTCXO 3.0 V (`ELRS_LR2021_TCXO_VTUNE=6`) |
+
+The LR2021 TCXO start-up (`lr20xx_tcxo_startup.h`) now takes the VTCXO tune
+value (LR20xx Table 6-65, 0..7 = 1.6..3.3 V) instead of always sending 0, from
+the new CMake option `ELRS_LR2021_TCXO_VTUNE` (default 0, so the other boards
+are unchanged). CMake refuses a `gemini_wio` build without the external-TCXO
+mode and tune 6: without them the Wio's TCXO stays unpowered and the radios
+have no clock.
+
+Build (from `cmake_gcc`): `cmake --workflow --preset tx-gemini-wio`; image
+`build-tx-gemini-wio/base/wifi_gspi_merged.rps`.
+
+Not settled by firmware:
+
+- Seeed gives no TCXO start-up time; the firmware allows 10 ms (the LR2021
+  reports a start error if the clock is not there by then, and the radio
+  init fails with a log line).
+- Seeed rates the RF pins at +10 dBm absolute maximum input (+6 dBm for
+  normal operation): do not run two of these boards antenna to antenna at
+  close range.
+- VTCXO needs the module supply 200 mV above it: 3.3 V through the ferrite
+  bead leaves about 0.3 V.
+
+Checked: both Wio presets build, as do all other presets; a compile-time
+check (`tools/check_target.py`) confirms the Wio builds have the Gemini pin
+profile, no FEM, the 12 dBm cap and the `gemini_b0` SDK target, and the
+compile flags of the radio driver carry `ELRS_LR2021_TCXO_VTUNE=6`. Host test
+`tests/lr20xx_tcxo/run.cmd` (new on this branch)
+covers the 3.0 V start-up on both radios and rejects tune values above 7.
+Not run on hardware.

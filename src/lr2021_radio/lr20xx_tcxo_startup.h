@@ -2,14 +2,20 @@
 
 #include "LR20xx_Regs.h"
 
-// LR20xx datasheet Rev. 2.2, sections 6.10 and 6.11.3. This is specifically
-// the externally powered shared-clock circuit: VTCXO outputs remain separate
-// and unloaded except for their local decoupling. Tune 0 selects 1.6 V on those
-// unused outputs; it does NOT disable TCXO mode. The oscillator uses its own
-// 3.3 V supply. A nonzero 32 MHz timeout enables the external clock input.
+// LR20xx datasheet Rev. 2.2, sections 6.10 and 6.11.3. Two circuits use this:
+//  - Gemini boards: one externally powered TCXO shared by both radios. The
+//    VTCXO outputs stay unloaded except for their local decoupling; tune 0
+//    (1.6 V, the lowest) is used on them. Tune 0 does NOT disable TCXO mode.
+//  - Seeed Wio-LR2021 modules: each module's own TCXO is powered from its
+//    LR2021's VTCXO pin, at 3.0 V (tune 6, Seeed datasheet).
+// Table 6-65: tune 0..7 = 1.6, 1.7, 1.8, 2.2, 2.4, 2.7, 3.0, 3.3 V; the supply
+// must exceed VTCXO by 200 mV. A nonzero 32 MHz timeout enables the clock input.
 namespace lr20xx_tcxo {
 
-enum class Failure : uint8_t { None, InvalidDelay, Busy, Write, Read, Status, Errors };
+constexpr uint8_t kTuneMax = 7;
+
+enum class Failure : uint8_t { None, InvalidDelay, Busy, Write, Read, Status, Errors,
+                               InvalidTune };
 
 struct Result {
   Failure failure = Failure::None;
@@ -28,8 +34,12 @@ inline bool statusMatches(const uint8_t *response, uint8_t commandStatus,
 
 template <typename Transport, typename Radio, typename Delay>
 bool start(Transport &transport, Radio radio, uint32_t startupMs,
-           Delay delayMs, Result &result) {
+           Delay delayMs, Result &result, uint8_t tune = 0) {
   result = Result{};
+  if (tune > kTuneMax) {
+    result.failure = Failure::InvalidTune;
+    return false;
+  }
   // Bound the host delay and prevent conversion overflow. Zero disables TCXO
   // mode and is therefore not a valid setting for this circuit.
   if (startupMs == 0U || startupMs > 1000U) {
@@ -69,7 +79,7 @@ bool start(Transport &transport, Radio radio, uint32_t startupMs,
   const uint8_t standbyRc = 0;
   const uint8_t standbyXosc = 1;
   const uint32_t ticks = startupMs * (LR20XX_XTAL_FREQ / 1000U);
-  const uint8_t tcxo[5] = {0 /* unused VTCXO: 1.6 V */,
+  const uint8_t tcxo[5] = {tune /* VTCXO supply, Table 6-65 */,
                           uint8_t(ticks >> 24), uint8_t(ticks >> 16),
                           uint8_t(ticks >> 8), uint8_t(ticks)};
 

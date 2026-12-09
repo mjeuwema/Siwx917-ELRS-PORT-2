@@ -27,6 +27,35 @@
 #define SIW917_BOARD_GEMINI_B0 1
 #endif
 
+/*
+ * Gemini Wio/Veda prototype (hardware/gemini_rx_tx_wio): the Veda module
+ * board's MCU side unchanged (every Veda pin on the same net, 32.768 kHz
+ * oscillator Y101 fitted), with two Seeed Wio-LR2021 modules in place of the
+ * bare radios. It uses the Gemini B0 profile below, except:
+ *  - no 2.4 GHz amplifier: the Wio's 2.4G_RF pin goes straight to the
+ *    diplexer, DIO7/DIO8 are unconnected, so 2.4 GHz is the LR2021 HF PA's
+ *    own +12 dBm;
+ *  - each Wio has its own TCXO, powered from its LR2021's VTCXO pin at 3.0 V
+ *    (Seeed datasheet). CMake enforces ELRS_LR2021_EXTERNAL_TCXO=ON with
+ *    ELRS_LR2021_TCXO_VTUNE=6 for this board.
+ * Seeed's modules are "Direct-Tie" (no RF switch to drive); IRQ on DIO11.
+ */
+#ifndef SIW917_BOARD_GEMINI_WIO
+#define SIW917_BOARD_GEMINI_WIO 0
+#endif
+#if SIW917_BOARD_GEMINI_WIO
+#if !defined(SIW917_BOARD_GEMINI_B0)
+#define SIW917_BOARD_GEMINI_B0 1
+#endif
+#ifndef LR2021_HF_FEM_PRESENT
+#define LR2021_HF_FEM_PRESENT 0
+#endif
+/* LR20xx HF PA maximum (datasheet Table 7-23); the driver caps at it too. */
+#ifndef ELRS_TX_POWER_2G4_MAX_DBM
+#define ELRS_TX_POWER_2G4_MAX_DBM ((int8_t)12)
+#endif
+#endif
+
 #ifndef SIW917_BOARD_GEMINI_B0
 #define SIW917_BOARD_GEMINI_B0 0
 #endif
@@ -45,6 +74,8 @@
  */
 #if SIW917_BOARD_GEMINI_QFN
 #define SIW917_BOARD_NAME "Gemini RX/TX QFN"
+#elif SIW917_BOARD_GEMINI_WIO
+#define SIW917_BOARD_NAME "Gemini RX/TX Wio/Veda"
 #else
 #define SIW917_BOARD_NAME "Gemini RX/TX B0"
 #endif
