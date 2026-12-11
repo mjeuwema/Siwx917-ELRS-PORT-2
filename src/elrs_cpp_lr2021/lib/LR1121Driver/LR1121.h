@@ -50,6 +50,14 @@ public:
               uint8_t PreambleLength, bool InvertIQ, uint8_t PayloadLength,
               bool setFSKModulation, uint8_t fskSyncWord1, uint8_t fskSyncWord2,
               SX12XX_Radio_Number_t radioNumber = SX12XX_Radio_All);
+  // FLRC (LR2021): fixed-length packets, 32-bit sync word, chip CRC off (the
+  // caller's frame carries its own check). Used by mLRS; the ELRS rate tables
+  // here have no FLRC rows. bitrateBw/cr/pulseShape/agcPreamble take the
+  // LR20XX_FLRC_* codes. Config() returns the radio to LoRa/GFSK.
+  void ConfigFlrc(uint8_t bitrateBw, uint8_t cr, uint8_t pulseShape,
+                  uint32_t freq, uint8_t agcPreamble, uint32_t syncWord,
+                  uint8_t PayloadLength,
+                  SX12XX_Radio_Number_t radioNumber = SX12XX_Radio_All);
   void SetFrequencyReg(uint32_t freq, SX12XX_Radio_Number_t radioNumber,
                        bool doRx = false, uint32_t rxTime = 0);
   void SetOutputPower(int8_t power, bool isSubGHz = true);
@@ -121,6 +129,7 @@ private:
 
   // LR1121_RadioOperatingModes_t currOpmode;
   bool useFSK;
+  bool useFLRC; // packet type FLRC (ConfigFlrc); useFSK is then false
   bool rxContinuousActive;
   bool rxFifoStageActive;
   volatile bool txInProgress;
@@ -194,6 +203,9 @@ private:
   void SetRxTimeoutStopOnPreamble(bool stopOnPreamble,
                                   SX12XX_Radio_Number_t radioNumber);
   void SetRxPath(bool isSubGHz, SX12XX_Radio_Number_t radioNumber);
+  void SetFlrcParams(uint8_t bitrateBw, uint8_t cr, uint8_t pulseShape,
+                     uint8_t agcPreamble, uint32_t syncWord,
+                     SX12XX_Radio_Number_t radioNumber);
   void ConfigureRegulatorMode(SX12XX_Radio_Number_t radioNumber);
   void CalibrateAll(SX12XX_Radio_Number_t radioNumber);
   bool CalibrateFrontEndDefaultSet(SX12XX_Radio_Number_t radioNumber,
