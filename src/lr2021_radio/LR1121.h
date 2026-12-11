@@ -50,27 +50,26 @@ public:
               uint8_t PreambleLength, bool InvertIQ, uint8_t PayloadLength,
               bool setFSKModulation, uint8_t fskSyncWord1, uint8_t fskSyncWord2,
               SX12XX_Radio_Number_t radioNumber = SX12XX_Radio_All);
-  // FLRC (LR2021): fixed-length packets, 32-bit sync word, chip CRC off (the
-  // caller's frame carries its own check). Used by mLRS; the ELRS rate tables
-  // here have no FLRC rows. bitrateBw/cr/pulseShape/agcPreamble take the
-  // LR20XX_FLRC_* codes. Config() returns the radio to LoRa/GFSK.
+  // FLRC (LR2021): fixed-length packets, 32-bit sync word. bitrateBw/cr/
+  // pulseShape/agcPreamble take the LR20XX_FLRC_* codes. crcSeed < 0: chip CRC
+  // off (mLRS: its frames carry their own check); otherwise the 24-bit CRC
+  // upstream ExpressLRS uses (polynomial 0x5D6DCB, init 0xFF:seed). Config()
+  // returns the radio to LoRa/GFSK.
   void ConfigFlrc(uint8_t bitrateBw, uint8_t cr, uint8_t pulseShape,
                   uint32_t freq, uint8_t agcPreamble, uint32_t syncWord,
                   uint8_t PayloadLength,
-                  SX12XX_Radio_Number_t radioNumber = SX12XX_Radio_All);
+                  SX12XX_Radio_Number_t radioNumber = SX12XX_Radio_All,
+                  int32_t crcSeed = -1);
   // Upstream tx_main (RadioBandMod era) passes the rate's modulation. Without
   // this overload it converted silently to bool: LORA_2G4 (1) and LORA_DUAL (2)
   // became "FSK", so every 2.4 GHz LoRa and crossband rate went out as GFSK.
-  // The LR1121 rate table has no FLRC rows; FLRC is not supported here.
+  // FLRC rows (the LR2021 rates appended by the build, indices 20..23) go to
+  // ConfigFlrc() with upstream ExpressLRS's UID sync word and radio CRC.
   void Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t freq,
               uint8_t PreambleLength, bool InvertIQ, uint8_t PayloadLength,
               RadioBandMod::Combined modulation, uint8_t fskSyncWord1,
               uint8_t fskSyncWord2,
-              SX12XX_Radio_Number_t radioNumber = SX12XX_Radio_All) {
-    Config(bw, sf, cr, freq, PreambleLength, InvertIQ, PayloadLength,
-           RadioBandMod::isGFSK(modulation), fskSyncWord1, fskSyncWord2,
-           radioNumber);
-  }
+              SX12XX_Radio_Number_t radioNumber = SX12XX_Radio_All);
   void SetFrequencyReg(uint32_t freq, SX12XX_Radio_Number_t radioNumber,
                        bool doRx = false, uint32_t rxTime = 0);
   void SetOutputPower(int8_t power, bool isSubGHz = true);
@@ -217,7 +216,7 @@ private:
                                   SX12XX_Radio_Number_t radioNumber);
   void SetRxPath(bool isSubGHz, SX12XX_Radio_Number_t radioNumber);
   void SetFlrcParams(uint8_t bitrateBw, uint8_t cr, uint8_t pulseShape,
-                     uint8_t agcPreamble, uint32_t syncWord,
+                     uint8_t agcPreamble, uint32_t syncWord, int32_t crcSeed,
                      SX12XX_Radio_Number_t radioNumber);
   void ConfigureRegulatorMode(SX12XX_Radio_Number_t radioNumber);
   void CalibrateAll(SX12XX_Radio_Number_t radioNumber);

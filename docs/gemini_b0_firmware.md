@@ -690,3 +690,40 @@ up) would not fit, which is why `FLRC50` uses 260 kbps.
 Not interoperable with stock mLRS (our frames and encryption differ anyway).
 Builds: all presets; host tests unchanged and passing. Not run on hardware;
 the 9 ms `FLRC111` slot in particular needs checking on a board.
+
+## ExpressLRS FLRC rates, 2.4 GHz (2026-12-11)
+
+Upstream ExpressLRS 4.2's LR2021 rate table (PR #3697) is this firmware's
+table plus four 2.4 GHz FLRC rates; everything else already matched (checked
+row by row; the GFSK bandwidth constant differs only in name). Those four
+rows are now added, field for field, on both the RX and the TX:
+
+| Rate | Menu name | Interval | Sends |
+|---|---|---|---|
+| `RATE_FLRC_2G4_1000HZ` | F1000 | 1 ms | 1 |
+| `RATE_FLRC_2G4_500HZ` | F500 | 2 ms | 1 |
+| `RATE_FLRC_2G4_500HZ_DVDA` | D500 | 1 ms | 2 |
+| `RATE_FLRC_2G4_250HZ_DVDA` | D250 | 1 ms | 4 |
+
+All: 650 kbps, BT 1.0, CR 1/2, 32-bit preamble, OTA4 packets, telemetry
+1:128, -104 dBm. As upstream (LR2021 and SX1280): 32-bit sync word from
+`OtaGetUidSeed()`, 24-bit radio CRC (polynomial 0x5D6DCB, init 0xFF:
+`OtaCrcInitializer`) on top of the usual OTA CRC, and the SX1280 sync-word
+byte swap. These are the values stock ExpressLRS LR2021 hardware uses, so the
+FLRC rates should link with it as well as with each other.
+
+They are appended as rate indices 20..23 (upstream puts them at 9..12), so a
+saved rate index keeps its meaning; the air carries the rate enum, not the
+index, so the position does not matter on air. Where: build-only copies made by `cmake_gcc/CMakeLists.txt` ("LR2021 FLRC"): the upstream `include/` folder with `RATE_MAX` 24, `common.cpp` with the four rows, and `TXModuleParameters.cpp` with the four menu names; the vendored upstream tree is not edited. `src/elrs_cpp/include/common.h` uses the same `RATE_MAX` for our own files, and `src/lr2021_radio` routes FLRC rows to `ConfigFlrc()`.
+Driver: `ConfigFlrc()` takes an optional CRC seed (24-bit CRC) and now does
+the sync-word swap itself (mLRS's FLRC rates are unchanged on air apart from
+that swap, which applies only to two sync-word values).
+
+On a 900 MHz regulatory domain the RX skips these rates when scanning, as it
+does the other 2.4 GHz rates.
+
+Not done: sub-GHz FLRC rates for ExpressLRS. Upstream has none (it reserves
+an `FLRC_900` modulation type but no rates), so any would be this firmware's
+own: new rate enums that stock ExpressLRS hardware does not know.
+
+Builds: all presets. Not run on hardware.

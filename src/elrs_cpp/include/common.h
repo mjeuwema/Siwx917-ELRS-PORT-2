@@ -295,7 +295,13 @@ enum eAuxChannels : uint8_t
 extern SX127xDriver Radio;
 
 #elif defined(RADIO_LR1121)
+#if defined(SIW917_ELRS_RADIO_LR2021) && SIW917_ELRS_RADIO_LR2021
+/* Matches the build copy of upstream common.h: 20 LR1121 rates + 4 LR2021
+ * FLRC 2.4 GHz rates (cmake_gcc/CMakeLists.txt, "LR2021 FLRC"). */
+#define RATE_MAX 24
+#else
 #define RATE_MAX 20
+#endif
 #define RATE_BINDING RATE_LORA_900_50HZ
 #define RATE_DUALBAND_BINDING RATE_LORA_2G4_50HZ
 
