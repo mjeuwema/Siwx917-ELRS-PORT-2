@@ -124,6 +124,7 @@ enum {
     RADIO_TYPE_LR1121_LORA_DUAL,
     RADIO_TYPE_SX128x_LORA,
     RADIO_TYPE_SX128x_FLRC,
+    RADIO_TYPE_LR2021_FLRC_2G4, // LR2021 FLRC, upstream ExpressLRS 4.2 rates
 };
 
 typedef enum : uint8_t
@@ -295,7 +296,9 @@ enum eAuxChannels : uint8_t
 extern SX127xDriver Radio;
 
 #elif defined(RADIO_LR1121)
-#define RATE_MAX 20
+/* 20 LR1121 rates + upstream ExpressLRS 4.2's four LR2021 2.4 GHz FLRC rates,
+ * appended (indices 20..23) so the existing indices keep their meaning. */
+#define RATE_MAX 24
 #define RATE_BINDING RATE_LORA_900_50HZ
 #define RATE_DUALBAND_BINDING RATE_LORA_2G4_50HZ
 

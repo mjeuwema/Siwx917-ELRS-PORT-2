@@ -31,6 +31,12 @@ static Crc2Byte ota_crc;
 ValidatePacketCrc_t OtaValidatePacketCrc;
 GeneratePacketCrc_t OtaGeneratePacketCrc;
 
+uint32_t OtaGetUidSeed()
+{
+    return ((uint32_t)UID[2] << 24) + ((uint32_t)UID[3] << 16) +
+           ((uint32_t)UID[4] << 8) + (UID[5] ^ OTA_VERSION_ID);
+}
+
 void OtaUpdateCrcInitFromUid()
 {
 #if OTA_VERSION_ID > 15

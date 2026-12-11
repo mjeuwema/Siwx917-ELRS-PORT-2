@@ -812,7 +812,7 @@ void LR1121Driver::Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t regfreq,
 
 void LR1121Driver::SetFlrcParams(uint8_t bitrateBw, uint8_t cr,
                                  uint8_t pulseShape, uint8_t agcPreamble,
-                                 uint32_t syncWord,
+                                 uint32_t syncWord, int32_t crcSeed,
                                  SX12XX_Radio_Number_t radioNumber) {
   // 18.4.1 SetFlrcModulationParams: bitrate_bw, cr(7:4) | pulse_shape(3:0).
   uint8_t mod[2] = {bitrateBw, (uint8_t)((cr & 0x0F) << 4 | (pulseShape & 0x0F))};
@@ -821,19 +821,43 @@ void LR1121Driver::SetFlrcParams(uint8_t bitrateBw, uint8_t cr,
   // 18.4.2 SetFlrcPacketParams:
   //   byte 0: agc_pbl_len(5:2), sync_len(1:0) = 2 (32 bits, in 2-byte units)
   //   byte 1: sync_tx(7:6) = 1, sync_match(5:3) = MATCH_1, pkt_format(2) =
-  //           fixed, crc(1:0) = off
+  //           fixed, crc(1:0) = off or 24 bits
   //   bytes 2-3: payload length
+  const bool crc24 = crcSeed >= 0;
   uint8_t pkt[4] = {
       (uint8_t)((agcPreamble & 0x0F) << 2 | 0x02),
-      (uint8_t)(1U << 6 | 1U << 3 | 1U << 2 | 0x00),
+      (uint8_t)(1U << 6 | 1U << 3 | 1U << 2 | (crc24 ? 0x02U : 0x00U)),
       0,
       PayloadLength,
   };
   hal.WriteCommand(LR20XX_FLRC_SET_PACKET_PARAMS, pkt, sizeof(pkt),
                    radioNumber);
-  // 18.4.5 SetFlrcSyncword: sync word 1, 32 bits.
+  if (crc24) {
+    // 11.3.4 SetFskCrcParams (shared by the FSK-based modems), as upstream
+    // ExpressLRS: SX1280 FLRC CRC-24 polynomial, init 0xFF in the top byte
+    // and the 16-bit seed below.
+    constexpr uint32_t polynomial = 0x5D6DCB;
+    uint8_t crcParams[8] = {(uint8_t)(polynomial >> 24),
+                            (uint8_t)(polynomial >> 16),
+                            (uint8_t)(polynomial >> 8), (uint8_t)polynomial,
+                            0,
+                            0xFF,
+                            (uint8_t)((uint32_t)crcSeed >> 8),
+                            (uint8_t)crcSeed};
+    hal.WriteCommand(LR20XX_FSK_SET_CRC_PARAMS, crcParams, sizeof(crcParams),
+                     radioNumber);
+  }
+  // 18.4.5 SetFlrcSyncword: sync word 1, 32 bits. The two top-byte pairs
+  // that raise the SX1280's FLRC packet error rate (DS_SX1280 16.4) are
+  // swapped, as upstream ExpressLRS does, so the same sync word reaches the
+  // air as on stock ExpressLRS hardware.
   uint8_t sw[5] = {1, (uint8_t)(syncWord >> 24), (uint8_t)(syncWord >> 16),
                    (uint8_t)(syncWord >> 8), (uint8_t)syncWord};
+  if ((sw[1] == 0x8C && sw[2] == 0x38) || (sw[1] == 0x63 && sw[2] == 0x0E)) {
+    const uint8_t tmp = sw[1];
+    sw[1] = sw[2];
+    sw[2] = tmp;
+  }
   hal.WriteCommand(LR20XX_FLRC_SET_SYNCWORD, sw, sizeof(sw), radioNumber);
 }
 
@@ -841,7 +865,8 @@ void LR1121Driver::ConfigFlrc(uint8_t bitrateBw, uint8_t cr,
                               uint8_t pulseShape, uint32_t regfreq,
                               uint8_t agcPreamble, uint32_t syncWord,
                               uint8_t _PayloadLength,
-                              SX12XX_Radio_Number_t radioNumber) {
+                              SX12XX_Radio_Number_t radioNumber,
+                              int32_t crcSeed) {
   // Same order as Config(): packet setup, RX path, CalibFE from FS,
   // frequency, PA/power, then the packet setup again so calibration and the
   // frequency change are not the last operations.
@@ -870,7 +895,8 @@ void LR1121Driver::ConfigFlrc(uint8_t bitrateBw, uint8_t cr,
   uint8_t type[1] = {LR20XX_PACKET_TYPE_FLRC};
   hal.WriteCommand(LR20XX_RADIO_SET_PACKET_TYPE, type, sizeof(type),
                    radioNumber);
-  SetFlrcParams(bitrateBw, cr, pulseShape, agcPreamble, syncWord, radioNumber);
+  SetFlrcParams(bitrateBw, cr, pulseShape, agcPreamble, syncWord, crcSeed,
+                radioNumber);
 
   // Semtech's FLRC sensitivity figures (Tables 3-12, 3-13) are measured with
   // rx_boost = 7 on both paths (7.3.2: LoRa/FSK defaults are 0 LF, 4 HF).
@@ -896,7 +922,8 @@ void LR1121Driver::ConfigFlrc(uint8_t bitrateBw, uint8_t cr,
 
   hal.WriteCommand(LR20XX_RADIO_SET_RX_PATH, rxPath, sizeof(rxPath),
                    radioNumber);
-  SetFlrcParams(bitrateBw, cr, pulseShape, agcPreamble, syncWord, radioNumber);
+  SetFlrcParams(bitrateBw, cr, pulseShape, agcPreamble, syncWord, crcSeed,
+                radioNumber);
   ClearRxFifo(radioNumber);
   SetDioIrqParams();
   ClearIrqStatus(radioNumber);

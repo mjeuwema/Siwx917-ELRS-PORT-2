@@ -2063,17 +2063,10 @@ static uint8_t open_rx_gcm(tRxFrame *frame) {
 
 #if MLRS_HAVE_FLRC
 /* 32-bit FLRC sync word from the bind-derived 16-bit one: the word and its
- * complement, so it always has 16 ones and 16 zeros. The SX1280 FLRC errata
- * pairs (0x8C38, 0x630E in the top bytes; ExpressLRS swaps them) are swapped
- * the same way, harmless on the LR2021. */
+ * complement, so it always has 16 ones and 16 zeros. (The driver applies the
+ * SX1280 FLRC errata byte swap, as upstream ExpressLRS does.) */
 static uint32_t flrc_sync_word() {
-  uint32_t sw = ((uint32_t)g_sync_word << 16) | (uint16_t)~g_sync_word;
-  const uint16_t top = (uint16_t)(sw >> 16);
-  if (top == 0x8C38U || top == 0x630EU) {
-    sw = ((sw & 0x00FF0000U) << 8) | ((sw & 0xFF000000U) >> 8) |
-         (sw & 0x0000FFFFU);
-  }
-  return sw;
+  return ((uint32_t)g_sync_word << 16) | (uint16_t)~g_sync_word;
 }
 #endif
 
@@ -2170,6 +2163,17 @@ static void restore_elrs_radio() {
                static_cast<RadioBandMod::Combined>(mod->radio_type),
                (uint8_t)UID[5], (uint8_t)UID[4], SX12XX_Radio_All);
 #else
+#if MLRS_HAVE_FLRC
+  if (mod->radio_type == RADIO_TYPE_LR2021_FLRC_2G4) {
+    // Same setup as elrs_main SetRFLinkRate (upstream ExpressLRS FLRC).
+    Radio.ConfigFlrc(mod->bw, mod->cr, mod->sf, freq,
+                     (uint8_t)(mod->PreambleLen / 4U - 1U), OtaGetUidSeed(),
+                     mod->PayloadLength, SX12XX_Radio_All,
+                     (int32_t)OtaCrcInitializer);
+    Radio.SetFrequencyReg(freq, SX12XX_Radio_All, false, 0);
+    return;
+  }
+#endif
   const bool fsk = (mod->radio_type == RADIO_TYPE_LR1121_GFSK_900) ||
                    (mod->radio_type == RADIO_TYPE_LR1121_GFSK_2G4);
   Radio.Config(mod->bw, mod->sf, mod->cr, freq, mod->PreambleLen, invertIQ,

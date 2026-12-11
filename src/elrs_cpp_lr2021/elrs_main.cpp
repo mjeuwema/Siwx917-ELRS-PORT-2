@@ -5005,7 +5005,8 @@ static void SetRFLinkRate(uint8_t index, bool bindMode) {
   FHSSusePrimaryFreqBand =
       crossbandRate ||
       ((ModParams->radio_type != RADIO_TYPE_LR1121_LORA_2G4) &&
-       (ModParams->radio_type != RADIO_TYPE_LR1121_GFSK_2G4));
+       (ModParams->radio_type != RADIO_TYPE_LR1121_GFSK_2G4) &&
+       (ModParams->radio_type != RADIO_TYPE_LR2021_FLRC_2G4));
   FHSSuseDualBand = crossbandRate;
 
   uint32_t initFreq = FHSSgetInitialFreq();
@@ -5038,6 +5039,14 @@ static void SetRFLinkRate(uint8_t index, bool bindMode) {
     DBGLN("Crossband active: idx=%u radio1=%u radio2=%u", index,
           (unsigned int)initFreq, (unsigned int)radio2InitFreq);
 #endif
+  } else if (ModParams->radio_type == RADIO_TYPE_LR2021_FLRC_2G4) {
+    // As upstream ExpressLRS (LR2021 and SX1280): sync word from the UID
+    // seed, 24-bit radio CRC seeded with OtaCrcInitializer; no invertIQ.
+    // Rows hold bw = bitrate_bw, sf = pulse shape, cr = coding rate.
+    Radio.ConfigFlrc(ModParams->bw, ModParams->cr, ModParams->sf, initFreq,
+                     (uint8_t)(ModParams->PreambleLen / 4U - 1U),
+                     OtaGetUidSeed(), ModParams->PayloadLength,
+                     SX12XX_Radio_All, (int32_t)OtaCrcInitializer);
   } else {
     Radio.Config(ModParams->bw, ModParams->sf, ModParams->cr, initFreq,
                  ModParams->PreambleLen, invertIQ, ModParams->PayloadLength,
@@ -5494,6 +5503,24 @@ static uint32_t ICACHE_RAM_ATTR Lr2021EstimateTxAirtimeUs() {
       ExpressLRS_currAirRate_Modparams;
   if (params == nullptr) {
     return 0;
+  }
+
+  if (params->radio_type == RADIO_TYPE_LR2021_FLRC_2G4) {
+    // LR20xx DS 18.3: AGC preamble + 21-bit preamble + 32-bit sync word
+    // uncoded; payload + 24-bit CRC + 6-bit tail coded (1/2 -> x2).
+    static const uint16_t kFlrcKbps[8] = {2600, 2080, 1300, 1040,
+                                          650,  520,  325,  260};
+    const uint32_t kbps = kFlrcKbps[params->bw & 0x07U];
+    const uint32_t coded = ((uint32_t)params->PayloadLength * 8U + 24U + 6U);
+    uint32_t codedBits = coded;
+    switch (params->cr) {
+    case LR20XX_FLRC_CR_1_2: codedBits = coded * 2U; break;
+    case LR20XX_FLRC_CR_3_4: codedBits = (coded * 4U + 2U) / 3U; break;
+    case LR20XX_FLRC_CR_2_3: codedBits = (coded * 3U + 1U) / 2U; break;
+    default: break;
+    }
+    const uint32_t bits = (uint32_t)params->PreambleLen + 21U + 32U + codedBits;
+    return (bits * 1000U + kbps - 1U) / kbps;
   }
 
   if (params->radio_type == RADIO_TYPE_LR1121_GFSK_900 ||
