@@ -41,6 +41,7 @@
 #include "msptypes.h"
 #include "siw917_elrs_timing.h"
 #include "siw917_radio_timing.h"
+#include "siw917_fhss_wide.h"
 #include "mlrs_ota.h"
 
 // Standard includes
@@ -5000,6 +5001,11 @@ static void SetRFLinkRate(uint8_t index, bool bindMode) {
         (unsigned long)interval);
 #endif
 
+  // The wide sub-GHz FLRC rate hops on the 1 MHz plan (siw917_fhss_wide.h);
+  // the TX makes the same choice. Before any frequency is read.
+  siw917FhssSelectWide915(ModParams->enum_rate == RATE_FLRC_900_1000HZ,
+                          uidMacSeedGet());
+
   // Configure FHSS band selection
   const bool crossbandRate = isDualRadio() && isCrossbandRate(ModParams);
   FHSSusePrimaryFreqBand =
@@ -6673,6 +6679,7 @@ bool elrs_init(void) {
 
   // Initialize FHSS
   FHSSrandomiseFHSSsequence(uidMacSeedGet());
+  siw917FhssReapply(uidMacSeedGet());
   DBGLN("FHSS initialized with %d channels", FHSSgetChannelCount());
 
   // Initialize radio with frequency range from FHSS config
@@ -7320,6 +7327,7 @@ void elrs_loop(void) {
     if (!InBindingMode) {
       OtaUpdateCrcInitFromUid();
       FHSSrandomiseFHSSsequence(uidMacSeedGet());
+  siw917FhssReapply(uidMacSeedGet());
     }
     DBGLN("Persisted UID from MSP bind");
   }
@@ -7329,6 +7337,7 @@ void elrs_loop(void) {
     if (!InBindingMode) {
       OtaUpdateCrcInitFromUid();
       FHSSrandomiseFHSSsequence(uidMacSeedGet());
+  siw917FhssReapply(uidMacSeedGet());
     }
   }
 
@@ -7733,6 +7742,7 @@ void elrs_exit_binding_mode(void) {
   bindCompletePending = false;
   OtaUpdateCrcInitFromUid();
   FHSSrandomiseFHSSsequence(uidMacSeedGet());
+  siw917FhssReapply(uidMacSeedGet());
   LockRFmode = false;
   RFmodeCycleMultiplier = 1;
   scanIndex = getFirstSupportedRFRateIndex();
@@ -7797,6 +7807,7 @@ bool elrs_set_uid(const uint8_t new_uid[6]) {
     // Re-initialize FHSS with new UID
     OtaUpdateCrcInitFromUid();
     FHSSrandomiseFHSSsequence(uidMacSeedGet());
+  siw917FhssReapply(uidMacSeedGet());
 
     return true;
   } else {
