@@ -824,6 +824,8 @@ void LR1121Driver::SetFlrcParams(uint8_t bitrateBw, uint8_t cr,
   //           fixed, crc(1:0) = off or 24 bits
   //   bytes 2-3: payload length
   const bool crc24 = crcSeed >= 0;
+  flrcAgcPreamble = agcPreamble;
+  flrcCrc24 = crc24;
   uint8_t pkt[4] = {
       (uint8_t)((agcPreamble & 0x0F) << 2 | 0x02),
       (uint8_t)(1U << 6 | 1U << 3 | 1U << 2 | (crc24 ? 0x02U : 0x00U)),
@@ -859,6 +861,24 @@ void LR1121Driver::SetFlrcParams(uint8_t bitrateBw, uint8_t cr,
     sw[2] = tmp;
   }
   hal.WriteCommand(LR20XX_FLRC_SET_SYNCWORD, sw, sizeof(sw), radioNumber);
+}
+
+bool SIW917_ELRS_RAMFUNC_ATTR LR1121Driver::SetFlrcPayloadLength(
+    uint8_t length, SX12XX_Radio_Number_t radioNumber) {
+  if (!useFLRC) {
+    return false;
+  }
+  PayloadLength = length;
+  siw917_last_payload_length = length;
+  // Same bytes as SetFlrcParams() with the new length.
+  const uint8_t pkt[4] = {
+      (uint8_t)((flrcAgcPreamble & 0x0F) << 2 | 0x02),
+      (uint8_t)(1U << 6 | 1U << 3 | 1U << 2 | (flrcCrc24 ? 0x02U : 0x00U)),
+      0,
+      length,
+  };
+  return hal.WriteCommandFastRetry(LR20XX_FLRC_SET_PACKET_PARAMS, pkt,
+                                   sizeof(pkt), radioNumber);
 }
 
 void LR1121Driver::ConfigFlrc(uint8_t bitrateBw, uint8_t cr,
@@ -2278,7 +2298,7 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
   }
 #endif
 
-  WORD_ALIGNED_ATTR uint8_t outBuffer[128] = {}; // mLRS frames are 99 bytes
+  WORD_ALIGNED_ATTR uint8_t outBuffer[260] = {}; // mLRS frames: 99, large FLRC downlink 240
   const uint8_t rawPayloadLength =
       ExpressLRS_currAirRate_Modparams != nullptr
           ? ExpressLRS_currAirRate_Modparams->PayloadLength
@@ -2304,7 +2324,7 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
   bool txCommandsOk = false;
 
   if (sendGeminiBuffer) {
-    WORD_ALIGNED_ATTR uint8_t outBufferGemini[128];
+    WORD_ALIGNED_ATTR uint8_t outBufferGemini[260];
     codec->encode(outBufferGemini, dataGemini, PayloadLength);
     outBufferGemini[PayloadLength] = 0;
     outBufferGemini[PayloadLength + 1] = 0;
@@ -2449,9 +2469,8 @@ LR1121Driver::RXnbISR(SX12XX_Radio_Number_t radioNumber) {
     }
   }
 #endif
-  if (rxReadLength > sizeof(rx_buf)) {
-    rxReadLength = sizeof(rx_buf);
-  }
+  // rxReadLength is 8 bits; rx_buf holds any such read.
+  static_assert(sizeof(rx_buf) >= 255, "rx_buf must hold a 255-byte read");
   bool packetAccepted = false;
 
   rx_buf[0] = (uint8_t)(LR20XX_CMD_READ_RADIO_RX_FIFO >> 8);
@@ -2727,9 +2746,8 @@ void ICACHE_RAM_ATTR LR1121Driver::CheckForSecondPacket() {
         fifoPayloadOffset = LR2021_RX_FIFO_COMMAND_PHASE_BYTES;
       }
       uint8_t rx2ReadLength = (uint8_t)(PayloadLength + fifoPayloadOffset);
-      if (rx2ReadLength > sizeof(rx2_buf)) {
-        rx2ReadLength = sizeof(rx2_buf);
-      }
+      static_assert(sizeof(rx2_buf) >= 255,
+                    "rx2_buf must hold a 255-byte read");
       memset(rx2_buf, 0, rx2ReadLength);
       rx2_buf[0] = (uint8_t)(LR20XX_CMD_READ_RADIO_RX_FIFO >> 8);
       rx2_buf[1] = (uint8_t)(LR20XX_CMD_READ_RADIO_RX_FIFO & 0xFF);

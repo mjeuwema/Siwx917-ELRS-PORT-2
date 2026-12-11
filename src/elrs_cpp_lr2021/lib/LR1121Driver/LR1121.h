@@ -50,6 +50,12 @@ public:
               uint8_t PreambleLength, bool InvertIQ, uint8_t PayloadLength,
               bool setFSKModulation, uint8_t fskSyncWord1, uint8_t fskSyncWord2,
               SX12XX_Radio_Number_t radioNumber = SX12XX_Radio_All);
+  // FLRC packets are fixed length, so a link whose two directions use
+  // different frame sizes (mLRS large downlink) sets the length before each
+  // transmit and each receive. Rewrites SetFlrcPacketParams only; the radio
+  // must be in standby or FS. Safe from the radio ISR (fast SPI path).
+  bool SetFlrcPayloadLength(uint8_t length,
+                            SX12XX_Radio_Number_t radioNumber = SX12XX_Radio_All);
   // FLRC (LR2021): fixed-length packets, 32-bit sync word. bitrateBw/cr/
   // pulseShape/agcPreamble take the LR20XX_FLRC_* codes. crcSeed < 0: chip CRC
   // off (mLRS: its frames carry their own check); otherwise the 24-bit CRC
@@ -167,8 +173,10 @@ private:
   WORD_ALIGNED_ATTR uint8_t preparedTxSource[16] = {};
   WORD_ALIGNED_ATTR uint8_t preparedTxEncoded[32] = {};
 
-  WORD_ALIGNED_ATTR uint8_t rx_buf[128] = {}; // fits mLRS 99-byte frames
-  WORD_ALIGNED_ATTR uint8_t rx2_buf[128] = {};
+  // FIFO read: command phase + guard bytes + frame (mLRS large FLRC
+  // downlink frames are 240 bytes).
+  WORD_ALIGNED_ATTR uint8_t rx_buf[264] = {};
+  WORD_ALIGNED_ATTR uint8_t rx2_buf[264] = {};
 
   bool CheckVersion(SX12XX_Radio_Number_t radioNumber);
 
@@ -205,6 +213,8 @@ private:
   void SetRxTimeoutStopOnPreamble(bool stopOnPreamble,
                                   SX12XX_Radio_Number_t radioNumber);
   void SetRxPath(bool isSubGHz, SX12XX_Radio_Number_t radioNumber);
+  uint8_t flrcAgcPreamble = 0; // last ConfigFlrc() packet settings, for
+  bool flrcCrc24 = false;      // SetFlrcPayloadLength()
   void SetFlrcParams(uint8_t bitrateBw, uint8_t cr, uint8_t pulseShape,
                      uint8_t agcPreamble, uint32_t syncWord, int32_t crcSeed,
                      SX12XX_Radio_Number_t radioNumber);
