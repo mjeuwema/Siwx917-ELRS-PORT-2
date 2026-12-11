@@ -118,6 +118,7 @@ typedef enum : uint8_t
     // on sub-GHz. The build copy of upstream common.h gets the same values.
     RATE_FLRC_900_500HZ = 200,
     RATE_FLRC_900_333HZ_8CH,
+    RATE_FLRC_900_1000HZ, // 650 kbps, 740 kHz wide
 } expresslrs_RFrates_e;
 
 enum {
@@ -302,9 +303,9 @@ extern SX127xDriver Radio;
 #elif defined(RADIO_LR1121)
 #if defined(SIW917_ELRS_RADIO_LR2021) && SIW917_ELRS_RADIO_LR2021
 /* Matches the build copy of upstream common.h: 20 LR1121 rates + 4 LR2021
- * FLRC 2.4 GHz rates + 2 sub-GHz FLRC rates (cmake_gcc/CMakeLists.txt,
+ * FLRC 2.4 GHz rates + 3 sub-GHz FLRC rates (cmake_gcc/CMakeLists.txt,
  * "LR2021 FLRC"). */
-#define RATE_MAX 26
+#define RATE_MAX 27
 #else
 #define RATE_MAX 20
 #endif

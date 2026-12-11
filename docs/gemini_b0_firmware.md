@@ -681,11 +681,8 @@ and the GCM tag. Each rate's sensitivity is now a table field (used by TX
 dynamic power) instead of index checks. The rate is sent in a 2-bit frame
 field, so four rates per band is the limit; the RX rate scan now cycles four.
 
-**Sub-GHz regulatory, not settled:** US 902-928 MHz frequency hopping allows
-a 20 dB bandwidth of up to 500 kHz (with at least 25 channels, which the 915
-list has). 260 kbps FLRC with BT 0.5 should be well inside that, but its
-occupied bandwidth has not been measured. Faster FLRC settings (520 kbps and
-up) would not fit, which is why `FLRC50` uses 260 kbps.
+**Sub-GHz regulatory:** superseded by "Wide sub-GHz FLRC" at the end (the
+500 kHz figure applies to one of two US rule sets, not to all sub-GHz use).
 
 Not interoperable with stock mLRS (our frames and encryption differ anyway).
 Builds: all presets; host tests unchanged and passing. Not run on hardware;
@@ -739,9 +736,48 @@ Both: 260 kbps (307 kHz), BT 0.5, CR 3/4 (LR20xx DS Table 3-12: -111 dBm at
 radio CRC as the 2.4 GHz FLRC rates. For comparison, the LoRa 250 Hz rate is
 also -111 dBm, so `900 F500` aims at the same range at twice the rate.
 
-Regulatory, not settled: 260 kbps is the fastest FLRC setting that should fit
-the US 902-928 MHz hopping limit of 500 kHz (20 dB bandwidth); its occupied
-bandwidth has not been measured. Whether this port keeps up with 2 ms and
+Regulatory: see "Wide sub-GHz FLRC" at the end; occupied bandwidth has not
+been measured. Whether this port keeps up with 2 ms and
 3 ms slots is untested, as for the other fast rates.
 
 Builds: all presets. Not run on hardware.
+
+## Wide sub-GHz FLRC (2026-12-11)
+
+Correction: earlier sections said faster FLRC "would not fit" the US 902-928
+MHz band. The 500 kHz cap is the frequency-hopping rule (FCC 15.247(a)(1):
+20 dB bandwidth at most 500 kHz, at least 25 channels when 250 kHz or wider).
+The digital-modulation rule (15.247(a)(2), and the hybrid rule for systems
+that also hop) instead requires a 6 dB bandwidth of at least 500 kHz, with no
+upper limit, and at most 8 dBm in any 3 kHz; +22 dBm over about 700 kHz is
+roughly -2 dBm per 3 kHz. So wide FLRC is possible under that rule. This is a
+reading of the rules, not a compliance finding: nothing here is measured,
+and 650 kbps FLRC's 6 dB bandwidth (needs 500 kHz) is not known.
+
+Added, 650 kbps (740 kHz), BT 0.5, CR 3/4, -107 dBm (DS Table 3-12):
+
+| Protocol | Rate | Slot | On air |
+|---|---|---|---|
+| ExpressLRS | `RATE_FLRC_900_1000HZ` (index 26, enum 202), menu "900 F1000" | 1 ms | 0.33 ms (OTA4) |
+| mLRS, 915 MHz | `FLRC111` (rate 3) | 9 ms, tlm every other slot | 1.8 ms (99 bytes) |
+
+ExpressLRS's existing 900 MHz 1000 Hz rate (300 kbps GFSK) is listed at
+-101 dBm, so "900 F1000" is about 6 dB better at the same packet rate.
+
+mLRS has four rate slots per band (2-bit field), so on LR2021 builds the
+915 MHz list is now `31Hz;19Hz;FLRC50;FLRC111`: FLRC50 takes FSK50's slot
+(rate 2; same 50 Hz, -111 against -105 dBm). LR1121 dev-kit builds keep
+`31Hz;19Hz;FSK50`. A saved mLRS 915 rate of 2 therefore means FLRC50 on
+these builds; both ends must run this firmware anyway.
+
+Channel spacing is unchanged: 600 kHz on FCC915 (ExpressLRS 40 channels, mLRS
+43), narrower than the 740 kHz signal, so neighbouring channels overlap. One
+link uses one channel at a time. EU 868 rules are much tighter for wide
+signals; these rates are meant for the US 915 setting.
+
+**Gemini with FLRC:** works by construction, untested. `ConfigFlrc()` sets
+up both radios; in Gemini mode the second radio runs half the channel list
+away (about 12 MHz on FCC915, 40 MHz on 2.4 GHz), far more than any FLRC
+bandwidth; the TX_DONE gate already waits for both radios; diversity receive
+and the per-radio FIFO clear are modulation-independent. FLRC has no
+crossband (dual-band) rate. mLRS transmits from one radio in all modes.
