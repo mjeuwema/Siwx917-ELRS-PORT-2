@@ -113,6 +113,11 @@ typedef enum : uint8_t
 
     RATE_LORA_DUAL_100HZ_8CH = 100,
     RATE_LORA_DUAL_150HZ,
+
+    // SiW917 firmware only (no upstream ExpressLRS equivalent): LR2021 FLRC
+    // on sub-GHz. The build copy of upstream common.h gets the same values.
+    RATE_FLRC_900_500HZ = 200,
+    RATE_FLRC_900_333HZ_8CH,
 } expresslrs_RFrates_e;
 
 enum {
@@ -297,8 +302,9 @@ extern SX127xDriver Radio;
 #elif defined(RADIO_LR1121)
 #if defined(SIW917_ELRS_RADIO_LR2021) && SIW917_ELRS_RADIO_LR2021
 /* Matches the build copy of upstream common.h: 20 LR1121 rates + 4 LR2021
- * FLRC 2.4 GHz rates (cmake_gcc/CMakeLists.txt, "LR2021 FLRC"). */
-#define RATE_MAX 24
+ * FLRC 2.4 GHz rates + 2 sub-GHz FLRC rates (cmake_gcc/CMakeLists.txt,
+ * "LR2021 FLRC"). */
+#define RATE_MAX 26
 #else
 #define RATE_MAX 20
 #endif

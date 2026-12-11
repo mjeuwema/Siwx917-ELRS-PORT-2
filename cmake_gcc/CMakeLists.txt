@@ -1018,14 +1018,17 @@ if(SIW917_ELRS_RADIO_LR2021)
     # 128-byte RX buffer mLRS needs) ahead of upstream's LR1121 driver.
     list(PREPEND ELRS_UPSTREAM_SOURCE_INCLUDE_DIRS "${SIW917_LR2021_RADIO_DIR}")
 
-    # ExpressLRS 2.4 GHz FLRC rates (upstream ExpressLRS 4.2's LR2021 rows,
-    # PR #3697), appended to this June upstream's LR1121 rate table as
-    # indices 20..23 so saved rate indices keep their meaning. Build-only
-    # copies; the vendored upstream tree is not edited:
+    # ExpressLRS FLRC rates for the LR2021, appended to this June upstream's
+    # LR1121 rate table so saved rate indices keep their meaning:
+    #   20..23  2.4 GHz, upstream ExpressLRS 4.2's LR2021 rows (PR #3697)
+    #   24..25  sub-GHz, this firmware's own (rate enums 200, 201; must match
+    #           the RX's src/elrs_cpp_lr2021/include/common.h)
+    # Build-only copies; the vendored upstream tree is not edited:
     #   include/        copied whole (so every "common.h" resolves to one
-    #                   file), common.h: RATE_MAX 20 -> 24 for RADIO_LR1121
-    #   common.cpp      four FLRC rows in each LR1121 table
-    #   TXModuleParameters.cpp  the four FLRC names in the packet-rate menu
+    #                   file), common.h: RATE_MAX 20 -> 26 for RADIO_LR1121,
+    #                   and the two sub-GHz FLRC rate enums
+    #   common.cpp      six FLRC rows in each LR1121 table
+    #   TXModuleParameters.cpp  the six FLRC names in the packet-rate menu
     set(_flrc_out "${CMAKE_CURRENT_BINARY_DIR}/siw917_lr2021_flrc")
     file(REMOVE_RECURSE "${_flrc_out}/include")
     file(MAKE_DIRECTORY "${_flrc_out}")
@@ -1038,7 +1041,16 @@ if(SIW917_ELRS_RADIO_LR2021)
     if(NOT _flrc_n EQUAL 1)
         message(FATAL_ERROR "LR2021 FLRC: RATE_MAX patch no longer matches ${ELRS_UPSTREAM_DIR}/include/common.h")
     endif()
-    string(REPLACE "#define RATE_MAX 20" "#define RATE_MAX 24 // + 4 LR2021 FLRC 2.4 GHz rates (SiW917 build copy)" _flrc_text "${_flrc_text}")
+    string(REPLACE "#define RATE_MAX 20" "#define RATE_MAX 26 // + 6 LR2021 FLRC rates (SiW917 build copy)" _flrc_text "${_flrc_text}")
+    string(REGEX MATCHALL "RATE_LORA_DUAL_150HZ," _flrc_hits "${_flrc_text}")
+    list(LENGTH _flrc_hits _flrc_n)
+    string(REGEX MATCH "RATE_LORA_DUAL_150HZ,[\r\n]+} expresslrs_RFrates_e" _flrc_whole "${_flrc_text}")
+    if(NOT _flrc_n EQUAL 1 OR _flrc_whole STREQUAL "")
+        message(FATAL_ERROR "LR2021 FLRC: rate enum patch no longer matches ${ELRS_UPSTREAM_DIR}/include/common.h")
+    endif()
+    string(REGEX REPLACE "RATE_LORA_DUAL_150HZ,[\r\n]+} expresslrs_RFrates_e"
+        "RATE_LORA_DUAL_150HZ,\n\n    // SiW917 firmware only: LR2021 FLRC on sub-GHz (as src/elrs_cpp/include/common.h)\n    RATE_FLRC_900_500HZ = 200,\n    RATE_FLRC_900_333HZ_8CH,\n} expresslrs_RFrates_e"
+        _flrc_text "${_flrc_text}")
     file(WRITE "${_flrc_out}/include/common.h" "${_flrc_text}")
     list(TRANSFORM ELRS_UPSTREAM_INCLUDE_DIRS REPLACE "^${ELRS_UPSTREAM_DIR}/include$" "${_flrc_out}/include")
     list(TRANSFORM ELRS_UPSTREAM_SOURCE_INCLUDE_DIRS REPLACE "^${ELRS_UPSTREAM_DIR}/include$" "${_flrc_out}/include")
@@ -1050,11 +1062,16 @@ if(SIW917_ELRS_RADIO_LR2021)
     set(_flrc_rows "{20, RadioBandMod::Combined::FLRC_2G4, RATE_FLRC_2G4_1000HZ,     0x04, 0x07, 0x00, 32, 0x04, 0x07, 0x00, 32, TLM_RATIO_1_128, 2, 1000, OTA4_PACKET_SIZE, 1},
     {21, RadioBandMod::Combined::FLRC_2G4, RATE_FLRC_2G4_500HZ,      0x04, 0x07, 0x00, 32, 0x04, 0x07, 0x00, 32, TLM_RATIO_1_128, 2, 2000, OTA4_PACKET_SIZE, 1},
     {22, RadioBandMod::Combined::FLRC_2G4, RATE_FLRC_2G4_500HZ_DVDA, 0x04, 0x07, 0x00, 32, 0x04, 0x07, 0x00, 32, TLM_RATIO_1_128, 2, 1000, OTA4_PACKET_SIZE, 2},
-    {23, RadioBandMod::Combined::FLRC_2G4, RATE_FLRC_2G4_250HZ_DVDA, 0x04, 0x07, 0x00, 32, 0x04, 0x07, 0x00, 32, TLM_RATIO_1_128, 2, 1000, OTA4_PACKET_SIZE, 4}")
+    {23, RadioBandMod::Combined::FLRC_2G4, RATE_FLRC_2G4_250HZ_DVDA, 0x04, 0x07, 0x00, 32, 0x04, 0x07, 0x00, 32, TLM_RATIO_1_128, 2, 1000, OTA4_PACKET_SIZE, 4},
+    // LR2021 FLRC sub-GHz (this firmware only): 260 kbps (0x07), BT 0.5 (0x05), CR 3/4 (0x01)
+    {24, RadioBandMod::Combined::FLRC_900, RATE_FLRC_900_500HZ,      0x07, 0x05, 0x01, 32, 0x07, 0x05, 0x01, 32, TLM_RATIO_1_128, 2, 2000, OTA4_PACKET_SIZE, 1},
+    {25, RadioBandMod::Combined::FLRC_900, RATE_FLRC_900_333HZ_8CH,  0x07, 0x05, 0x01, 32, 0x07, 0x05, 0x01, 32, TLM_RATIO_1_128, 2, 3003, OTA8_PACKET_SIZE, 1}")
     set(_flrc_perf "{20, -104,   389, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
     {21, -104,   389, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
     {22, -104,   389, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
-    {23, -104,   389, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE}")
+    {23, -104,   389, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
+    {24, -111,   812, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
+    {25, -111,  1015, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE}")
     file(READ "${ELRS_COMMON_SOURCE}" _flrc_text)
     set(_flrc_re_cfg "(\\{19, RadioBandMod::Combined::LORA_DUAL, RATE_LORA_DUAL_100HZ_8CH,[^\n]*\\})\\};")
     set(_flrc_re_perf "(\\{19, -112,  7456,[^\n]*\\})\\};")
@@ -1086,9 +1103,9 @@ if(SIW917_ELRS_RADIO_LR2021)
     if(_flrc_pos EQUAL -1)
         message(FATAL_ERROR "LR2021 FLRC: packet-rate menu patch no longer matches ${ELRS_TX_MODULE_PARAMETERS_SOURCE}")
     endif()
-    # Menu entries run from the highest rate index down, so index 23 first.
+    # Menu entries run from the highest rate index down, so index 25 first.
     string(REPLACE "${_flrc_old}"
-        "\"D250(-104dBm);D500(-104dBm);F500(-104dBm);F1000(-104dBm);100Hz Full(-112dBm);150Hz(-112dBm);\""
+        "\"900 F333 Full(-111dBm);900 F500(-111dBm);D250(-104dBm);D500(-104dBm);F500(-104dBm);F1000(-104dBm);100Hz Full(-112dBm);150Hz(-112dBm);\""
         _flrc_text "${_flrc_text}")
     file(WRITE "${_flrc_out}/TXModuleParameters.cpp" "${_flrc_text}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ELRS_TX_MODULE_PARAMETERS_SOURCE}")
@@ -1104,7 +1121,7 @@ if(SIW917_ELRS_RADIO_LR2021)
     if(_flrc_idx EQUAL -1 OR _flrc_idx2 EQUAL -1)
         message(FATAL_ERROR "LR2021 FLRC: could not swap in the patched common.cpp / TXModuleParameters.cpp")
     endif()
-    message(STATUS "LR2021: ExpressLRS 2.4 GHz FLRC rates added (rate indices 20..23)")
+    message(STATUS "LR2021: ExpressLRS FLRC rates added (2.4 GHz 20..23, sub-GHz 24..25)")
     if(ELRS_LR2021_EXTERNAL_TCXO)
         if(NOT ELRS_LR2021_TCXO_STARTUP_MS MATCHES "^[1-9][0-9]*$" OR
            ELRS_LR2021_TCXO_STARTUP_MS GREATER 1000)

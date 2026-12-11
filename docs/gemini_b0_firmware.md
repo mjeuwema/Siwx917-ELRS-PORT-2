@@ -722,8 +722,26 @@ that swap, which applies only to two sync-word values).
 On a 900 MHz regulatory domain the RX skips these rates when scanning, as it
 does the other 2.4 GHz rates.
 
-Not done: sub-GHz FLRC rates for ExpressLRS. Upstream has none (it reserves
-an `FLRC_900` modulation type but no rates), so any would be this firmware's
-own: new rate enums that stock ExpressLRS hardware does not know.
+### Sub-GHz FLRC rates for ExpressLRS (this firmware only)
+
+Upstream has none (it reserves an `FLRC_900` modulation type but no rates),
+so these two are this firmware's own, as rate indices 24 and 25 and rate
+enums 200 and 201 (well clear of upstream's ranges). Stock ExpressLRS
+hardware does not know them; our TX and RX must be built from these sources.
+
+| Rate | Menu name | Interval | Packet | On air | Sensitivity |
+|---|---|---|---|---|---|
+| `RATE_FLRC_900_500HZ` | 900 F500 | 2 ms | OTA4 | 0.8 ms | -111 dBm |
+| `RATE_FLRC_900_333HZ_8CH` | 900 F333 Full | 3 ms | OTA8 (8 channels, full res) | 1.0 ms | -111 dBm |
+
+Both: 260 kbps (307 kHz), BT 0.5, CR 3/4 (LR20xx DS Table 3-12: -111 dBm at
+915 MHz), telemetry 1:128, hop every 2 packets, same sync word and 24-bit
+radio CRC as the 2.4 GHz FLRC rates. For comparison, the LoRa 250 Hz rate is
+also -111 dBm, so `900 F500` aims at the same range at twice the rate.
+
+Regulatory, not settled: 260 kbps is the fastest FLRC setting that should fit
+the US 902-928 MHz hopping limit of 500 kHz (20 dB bandwidth); its occupied
+bandwidth has not been measured. Whether this port keeps up with 2 ms and
+3 ms slots is untested, as for the other fast rates.
 
 Builds: all presets. Not run on hardware.
