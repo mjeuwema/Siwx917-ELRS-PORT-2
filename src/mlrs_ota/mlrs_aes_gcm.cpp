@@ -33,7 +33,7 @@ static bool g_wrap_ready = false;
  * memcpy(output, packet->data, packet->length)), and WiSeConnect 4.1.2 fixes
  * a decrypt that wrote 16 bytes past the expected output. The slack keeps an
  * over-long response inside our buffer on any SDK version. */
-#define MLRS_HW_GCM_MAX 96
+#define MLRS_HW_GCM_MAX 240 /* 211-byte large downlink payload + tag */
 #define MLRS_HW_GCM_SLACK 16
 static bool g_trng_ready = false;
 static bool g_hmac_ready = false;
@@ -540,10 +540,11 @@ static void hw_gcm_crosscheck(const uint8_t key[32], const uint8_t salt[4]) {
   mlrs_gcm_ctx_t c;
   uint8_t iv[12];
   uint8_t aad[kAad];
-  uint8_t msg[kMsg];
-  uint8_t sw[kMsg];
+  /* static: about 700 bytes that need not sit on the start-up stack */
+  static uint8_t msg[kMsg];
+  static uint8_t sw[kMsg];
   uint8_t sw_tag[16];
-  uint8_t out[MLRS_HW_GCM_MAX + MLRS_HW_GCM_SLACK];
+  static uint8_t out[MLRS_HW_GCM_MAX + MLRS_HW_GCM_SLACK];
   ctx_init_with_key(&c, key, salt);
   for (size_t i = 0; i < sizeof(iv); ++i) {
     iv[i] = (uint8_t)(0xA0 + i);

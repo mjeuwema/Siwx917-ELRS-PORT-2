@@ -94,6 +94,15 @@ extern uint8_t uplinkLQ;
 #define FRAME_TX_RCDATA2_LEN 10
 #define FRAME_TX_PAYLOAD_LEN 52
 #define FRAME_RX_PAYLOAD_LEN 70
+/* Large downlink frame on the FLRC rates (LR2021): the 99-byte uplink stays,
+ * the receiver's reply grows. Frame = 11 header + payload + 16 tag + 2 CRC.
+ *   sub-GHz FLRC (CR 3/4): 211 payload, 240-byte frame
+ *   2.4 GHz FLRC111 (CR 1/2): 131 payload, 160-byte frame
+ * Both are about 4.1 ms on air at 650 kbps, which with the uplink fits a 9 ms
+ * slot (10.2 ms at 260 kbps in FLRC50's 20 ms slot). */
+#define FRAME_RX_PAYLOAD_MAX 211
+#define FRAME_RX_PAYLOAD_FLRC_24 131
+#define FRAME_RX_LEN_MAX (FRAME_RX_AAD_LEN + FRAME_RX_PAYLOAD_MAX + FRAME_GCM_TAG_LEN + 2)
 #define FRAME_TX_AAD_LEN 13
 #define FRAME_RX_AAD_LEN 11
 #define FRAME_TX_SEAL_LEN (FRAME_TX_RCDATA1_LEN + FRAME_TX_RCDATA2_LEN + FRAME_TX_PAYLOAD_LEN)
@@ -278,9 +287,13 @@ PACKED(typedef struct {
   uint16_t sync_word;
   tRxFrameStatus status;
   uint32_t pkt_counter;
-  uint8_t payload[FRAME_RX_PAYLOAD_LEN];
-  uint8_t tag[FRAME_GCM_TAG_LEN];
-  uint16_t crc;
+  /* Wire layout: dl_plen() payload bytes, then the 16-byte tag, then the CRC. With the
+   * standard 70-byte payload the tag and CRC sit inside this array; use
+   * rx_tag() / rx_get_crc() / rx_set_crc(), not the two fields below (they
+   * only line up for the largest frame). */
+  uint8_t payload[FRAME_RX_PAYLOAD_MAX];
+  uint8_t tag_at_max[FRAME_GCM_TAG_LEN];
+  uint16_t crc_at_max;
 })
 tRxFrame;
 
@@ -289,7 +302,60 @@ static_assert(sizeof(tRxFrameStatus) == 5, "tRxFrameStatus size");
 static_assert(sizeof(tFrameRcData2) == FRAME_TX_RCDATA2_LEN, "rc2 size");
 static_assert(FRAME_TX_SEAL_LEN == 68, "tx gcm seal");
 static_assert(sizeof(tTxFrame) == FRAME_TX_RX_LEN, "tTxFrame size");
-static_assert(sizeof(tRxFrame) == FRAME_TX_RX_LEN, "tRxFrame size");
+static_assert(sizeof(tRxFrame) == FRAME_RX_LEN_MAX, "tRxFrame size");
+static_assert(FRAME_RX_AAD_LEN + FRAME_RX_PAYLOAD_LEN + FRAME_GCM_TAG_LEN + 2 ==
+                  FRAME_TX_RX_LEN,
+              "standard downlink frame is 99 bytes");
+static_assert(FRAME_RX_LEN_MAX <= 247, "driver FIFO read length is 8 bits");
+
+/* Downlink payload bytes for the current rate (defined after the rate table
+ * helpers). */
+static uint8_t dl_plen();
+static inline uint8_t rx_frame_len() {
+  return (uint8_t)(FRAME_RX_AAD_LEN + dl_plen() + FRAME_GCM_TAG_LEN + 2);
+}
+static inline uint8_t *rx_tag(tRxFrame *f) { return f->payload + dl_plen(); }
+static inline uint16_t rx_get_crc(const tRxFrame *f) {
+  uint16_t crc;
+  memcpy(&crc, (const uint8_t *)f + rx_frame_len() - 2, sizeof(crc));
+  return crc;
+}
+static inline void rx_set_crc(tRxFrame *f, uint16_t crc) {
+  memcpy((uint8_t *)f + rx_frame_len() - 2, &crc, sizeof(crc));
+}
+/* Payload length: 7 bits in payload_len, 2 more in the status spare bits
+ * (unused in downlink frames, zero in standard frames). */
+static constexpr uint8_t rx_status_get_plen(const tRxFrameStatus &s) {
+  return (uint8_t)(s.payload_len | (s.spare << 7));
+}
+static constexpr void rx_status_set_plen(tRxFrameStatus &s, uint8_t n) {
+  s.payload_len = n & 0x7FU;
+  s.spare = (n >> 7) & 0x3U;
+}
+static inline uint8_t rx_get_plen(const tRxFrame *f) {
+  return rx_status_get_plen(f->status);
+}
+static inline void rx_set_plen(tRxFrame *f, uint8_t n) {
+  rx_status_set_plen(f->status, n);
+}
+/* Checked by the target compiler (bitfield layout is compiler-specific, so a
+ * host test cannot stand in): every length survives, standard lengths leave
+ * the spare bits zero (same bytes as before), neighbours are untouched. */
+static constexpr bool rx_plen_selfcheck() {
+  for (unsigned n = 0; n <= FRAME_RX_PAYLOAD_MAX; ++n) {
+    tRxFrameStatus s = {};
+    s.LQ_serial = 0x55;
+    s.transmit_antenna = 1;
+    rx_status_set_plen(s, (uint8_t)n);
+    if (rx_status_get_plen(s) != n || s.LQ_serial != 0x55 ||
+        s.transmit_antenna != 1 ||
+        (n <= FRAME_RX_PAYLOAD_LEN && (s.spare != 0 || s.payload_len != n))) {
+      return false;
+    }
+  }
+  return true;
+}
+static_assert(rx_plen_selfcheck(), "downlink payload length field");
 
 static const uint32_t kFhss915Hz[] = {
     902400000, 903000000, 903600000, 904200000, 904800000, 905400000,
@@ -1042,7 +1108,7 @@ static uint8_t radio_status_txbuf_ardupilot(uint32_t tnow_ms, bool *inject) {
   if (frame_cnt < 500U) {
     frame_cnt = 500U;
   }
-  uint32_t rate_max = (frame_cnt * FRAME_RX_PAYLOAD_LEN) / interval_ms;
+  uint32_t rate_max = (frame_cnt * dl_plen()) / interval_ms;
   if (rate_max == 0) {
     rate_max = 1;
   }
@@ -1218,6 +1284,47 @@ static uint8_t next_scan_rate(uint8_t rate) {
 
 static const mlrs_rate_cfg_t *current_rate_cfg() {
   return &kRates[sanitize_band(g_band)][sanitize_rate(g_rate)];
+}
+
+static uint8_t dl_plen() {
+#if MLRS_HAVE_FLRC
+  if (current_rate_cfg()->modem == MLRS_MODEM_FLRC) {
+    return (sanitize_band(g_band) == MLRS_BAND_24) ? FRAME_RX_PAYLOAD_FLRC_24
+                                                    : FRAME_RX_PAYLOAD_MAX;
+  }
+#endif
+  return FRAME_RX_PAYLOAD_LEN;
+}
+
+/* FLRC packets are fixed length and the two directions now differ, so the
+ * radio's packet length is set for the direction about to be used. No-op on
+ * the other modems and when the radio already holds the right length.
+ * in_fs: the radio is known to be in FS (straight after TX_DONE); otherwise
+ * it is put there first, since packet parameters are not accepted in RX. */
+static uint8_t g_radio_len = FRAME_TX_RX_LEN;
+static void mlrs_radio_len(bool transmit, bool in_fs) {
+#if MLRS_HAVE_FLRC
+  if (dl_plen() == FRAME_RX_PAYLOAD_LEN) {
+    return;
+  }
+#if MLRS_OTA_IS_TX
+  const uint8_t want = transmit ? (uint8_t)FRAME_TX_RX_LEN : rx_frame_len();
+#else
+  const uint8_t want = transmit ? rx_frame_len() : (uint8_t)FRAME_TX_RX_LEN;
+#endif
+  if (want == g_radio_len) {
+    return;
+  }
+  if (!in_fs) {
+    Radio.SetTxIdleMode();
+  }
+  if (Radio.SetFlrcPayloadLength(want, SX12XX_Radio_All)) {
+    g_radio_len = want;
+  }
+#else
+  (void)transmit;
+  (void)in_fs;
+#endif
 }
 
 static int8_t rssi_i8_from_u7(uint8_t u7) {
@@ -1990,14 +2097,14 @@ static void unpack_tx_rc(const tTxFrame *frame, uint16_t rc[16]) {
 
 /* Sealing encrypts frame->payload in place. A retry must re-seal the
  * plaintext: re-sealing ciphertext made the TX accept and deliver E(P). */
-static uint8_t g_rx_frame_plain[FRAME_RX_PAYLOAD_LEN];
-static uint8_t g_rx_sent_plain[FRAME_RX_PAYLOAD_LEN];
+static uint8_t g_rx_frame_plain[FRAME_RX_PAYLOAD_MAX];
+static uint8_t g_rx_sent_plain[FRAME_RX_PAYLOAD_MAX];
 
 static void pack_rx_frame(tRxFrame *frame, uint8_t seq, uint8_t lq, bool ack,
                           const uint8_t *payload, uint8_t payload_len) {
   memset(frame, 0, sizeof(*frame));
-  if (payload_len > FRAME_RX_PAYLOAD_LEN) {
-    payload_len = FRAME_RX_PAYLOAD_LEN;
+  if (payload_len > dl_plen()) {
+    payload_len = dl_plen();
   }
   frame->sync_word = g_sync_word;
   const uint64_t send_ctr = next_send_counter();
@@ -2010,28 +2117,28 @@ static void pack_rx_frame(tRxFrame *frame, uint8_t seq, uint8_t lq, bool ack,
   frame->status.rssi_u7 = rssi_u7_from_i8(mlrs_last_rssi());
   frame->status.LQ_rc = lq;
   frame->status.LQ_serial = lq;
-  frame->status.payload_len = payload_len;
+  rx_set_plen(frame, payload_len);
   if (payload != nullptr && payload_len > 0) {
     memcpy(frame->payload, payload, payload_len);
   }
   g_last_dl_plen = payload_len;
   if (frame == &g_rx_frame) {
-    memcpy(g_rx_frame_plain, frame->payload, FRAME_RX_PAYLOAD_LEN);
+    memcpy(g_rx_frame_plain, frame->payload, dl_plen());
   }
   uint8_t iv[MLRS_GCM_IV_LEN];
   mlrs_gcm_make_iv48(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, send_ctr, iv);
   mlrs_gcm_seal(&g_gcm_dn, iv, (uint8_t *)frame, FRAME_RX_AAD_LEN, frame->payload,
-                FRAME_RX_PAYLOAD_LEN, frame->tag, FRAME_GCM_TAG_LEN);
+                dl_plen(), rx_tag(frame), FRAME_GCM_TAG_LEN);
   uint16_t crc;
   crc_init(&crc);
-  crc_accumulate_buf(&crc, (uint8_t *)frame, FRAME_TX_RX_LEN - 2);
-  frame->crc = crc;
+  crc_accumulate_buf(&crc, (uint8_t *)frame, rx_frame_len() - 2);
+  rx_set_crc(frame, crc);
 }
 
 static void refresh_rx_frame(tRxFrame *frame, uint8_t lq) {
   memcpy(frame->payload,
          (frame == &g_rx_sent) ? g_rx_sent_plain : g_rx_frame_plain,
-         FRAME_RX_PAYLOAD_LEN);
+         dl_plen());
   const uint64_t send_ctr = next_send_counter();
   frame->pkt_counter = (uint32_t)send_ctr;
   frame->status.rssi_u7 = rssi_u7_from_i8(mlrs_last_rssi());
@@ -2040,11 +2147,11 @@ static void refresh_rx_frame(tRxFrame *frame, uint8_t lq) {
   uint8_t iv[MLRS_GCM_IV_LEN];
   mlrs_gcm_make_iv48(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, send_ctr, iv);
   mlrs_gcm_seal(&g_gcm_dn, iv, (uint8_t *)frame, FRAME_RX_AAD_LEN, frame->payload,
-                FRAME_RX_PAYLOAD_LEN, frame->tag, FRAME_GCM_TAG_LEN);
+                dl_plen(), rx_tag(frame), FRAME_GCM_TAG_LEN);
   uint16_t crc;
   crc_init(&crc);
-  crc_accumulate_buf(&crc, (uint8_t *)frame, FRAME_TX_RX_LEN - 2);
-  frame->crc = crc;
+  crc_accumulate_buf(&crc, (uint8_t *)frame, rx_frame_len() - 2);
+  rx_set_crc(frame, crc);
 }
 #endif
 
@@ -2058,8 +2165,8 @@ static uint8_t check_rx_crc(const tRxFrame *frame) {
   }
   uint16_t crc;
   crc_init(&crc);
-  crc_accumulate_buf(&crc, (const uint8_t *)frame, FRAME_TX_RX_LEN - 2);
-  if (crc != frame->crc) {
+  crc_accumulate_buf(&crc, (const uint8_t *)frame, rx_frame_len() - 2);
+  if (crc != rx_get_crc(frame)) {
     return 4;
   }
   return 0;
@@ -2068,11 +2175,11 @@ static uint8_t check_rx_crc(const tRxFrame *frame) {
 static uint8_t open_rx_gcm(tRxFrame *frame) {
   uint8_t iv[MLRS_GCM_IV_LEN];
   uint64_t ctr = estimate_recv_counter(frame->pkt_counter);
-  uint8_t sealed[FRAME_RX_PAYLOAD_LEN];
+  static uint8_t sealed[FRAME_RX_PAYLOAD_MAX]; /* static: keep 211 bytes off the RX-done stack */
   memcpy(sealed, frame->payload, sizeof(sealed));
   mlrs_gcm_make_iv48(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, ctr, iv);
   if (!mlrs_gcm_open(&g_gcm_dn, iv, (const uint8_t *)frame, FRAME_RX_AAD_LEN,
-                     frame->payload, FRAME_RX_PAYLOAD_LEN, frame->tag,
+                     frame->payload, dl_plen(), rx_tag(frame),
                      FRAME_GCM_TAG_LEN)) {
     if (ctr + (1ULL << 32) > MLRS_GCM_CTR_MAX) {
       return 5;
@@ -2081,7 +2188,7 @@ static uint8_t open_rx_gcm(tRxFrame *frame) {
     memcpy(frame->payload, sealed, sizeof(sealed));
     mlrs_gcm_make_iv48(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, ctr, iv);
     if (!mlrs_gcm_open(&g_gcm_dn, iv, (const uint8_t *)frame, FRAME_RX_AAD_LEN,
-                       frame->payload, FRAME_RX_PAYLOAD_LEN, frame->tag,
+                       frame->payload, dl_plen(), rx_tag(frame),
                        FRAME_GCM_TAG_LEN)) {
       return 5;
     }
@@ -2104,6 +2211,7 @@ static uint32_t flrc_sync_word() {
 
 static void configure_mlrs_radio() {
   const mlrs_rate_cfg_t *rate = current_rate_cfg();
+  g_radio_len = FRAME_TX_RX_LEN; /* every Config sets 99 bytes */
   const uint32_t freq = fhss_curr();
   const uint8_t sync1 = (uint8_t)(g_sync_word >> 8);
   const uint8_t sync2 = (uint8_t)(g_sync_word & 0xFF);
@@ -2169,6 +2277,7 @@ static void apply_mlrs_rate() {
   g_connected = 0;
   g_miss_streak = 0;
   g_fhss_pending_hops = 0;
+  mlrs_radio_len(false, false);
   Radio.RXnb();
 #endif
   printf("[mLRS] %s / %s (%u us, %u hops%s)\n",
@@ -2435,6 +2544,7 @@ static void mlrs_tx_send_frame() {
     return;
   }
   g_tx_air = 1;
+  mlrs_radio_len(true, false);
   Radio.TXnb((uint8_t *)&g_tx_frame, false, nullptr, mlrs_tx_radio());
   ++g_tx_sent;
   g_fhss_need_hop = true;
@@ -2460,6 +2570,7 @@ static void mlrs_tx_tock() { g_tx_send_pending = 1; }
 
 static void mlrs_tx_done() {
   g_tx_air = 0;
+  mlrs_radio_len(false, true); /* radio ISR, radio in FS after TX */
   Radio.RXnb();
 }
 
@@ -2514,15 +2625,15 @@ static void mlrs_tx_process_downlink() {
   if (g_rarq_lost) {
     mlrs_mavlinkx_air_lost();
   }
-  g_last_dl_plen = (uint8_t)g_rx_frame.status.payload_len;
+  g_last_dl_plen = (uint8_t)rx_get_plen(&g_rx_frame);
   radio_status_note_rem((uint8_t)g_rx_frame.status.rssi_u7);
   mlrs_dynpower_on_event(true, (uint8_t)g_rx_frame.status.LQ_rc,
                          rssi_i8_from_u7((uint8_t)g_rx_frame.status.rssi_u7));
-  if (g_rarq_accept && g_rx_frame.status.payload_len > 0) {
+  if (g_rarq_accept && rx_get_plen(&g_rx_frame) > 0) {
     const uint8_t *p = g_rx_frame.payload;
-    uint8_t len = (uint8_t)g_rx_frame.status.payload_len;
-    if (len > FRAME_RX_PAYLOAD_LEN) {
-      len = FRAME_RX_PAYLOAD_LEN;
+    uint8_t len = (uint8_t)rx_get_plen(&g_rx_frame);
+    if (len > dl_plen()) {
+      len = dl_plen();
     }
     auto deliver = [](const uint8_t *f, uint8_t n) {
       if (f == nullptr || n == 0) {
@@ -2599,6 +2710,7 @@ static void mlrs_rx_hop_listen() {
   if (g_fhss_follow) {
     fhss_hop();
   }
+  mlrs_radio_len(false, false);
   Radio.SetFrequencyReg(fhss_curr(), SX12XX_Radio_All, true, 0);
 }
 
@@ -2666,7 +2778,7 @@ static bool rx_serial_is_mavlink() {
 static bool mavlinkx_try_mux_item(uint8_t *payload, uint8_t *payload_len,
                                   const uint8_t *tmp, uint8_t n) {
   const uint8_t next =
-      mux_append(payload, *payload_len, FRAME_RX_PAYLOAD_LEN, tmp, n);
+      mux_append(payload, *payload_len, dl_plen(), tmp, n);
   if (next == *payload_len) {
     memcpy(g_dn_hold, tmp, n);
     g_dn_hold_len = n;
@@ -2683,7 +2795,7 @@ static void mlrs_rx_prepare_tlm() {
     return;
   }
   const uint8_t seq = tarq_next_seq();
-  uint8_t payload[FRAME_RX_PAYLOAD_LEN] = {};
+  uint8_t payload[FRAME_RX_PAYLOAD_MAX] = {};
   uint8_t payload_len = 0;
   hop_rebuild_mask();
   const uint32_t now = millis();
@@ -2696,7 +2808,7 @@ static void mlrs_rx_prepare_tlm() {
       uint8_t hm[6];
       hopmask_pack(hm, g_hop_proposed_gen, g_hop_proposed_mask);
       const uint8_t next =
-          mux_append(payload, payload_len, FRAME_RX_PAYLOAD_LEN, hm, 6);
+          mux_append(payload, payload_len, dl_plen(), hm, 6);
       if (next != payload_len) {
         payload_len = next;
         g_hm_sent_gen = g_hop_proposed_gen;
@@ -2713,7 +2825,7 @@ static void mlrs_rx_prepare_tlm() {
         ctrl_refresh_due(g_st_sent_ms, now);
     if (st_due) {
       const uint8_t next =
-          mux_append(payload, payload_len, FRAME_RX_PAYLOAD_LEN, st, sn);
+          mux_append(payload, payload_len, dl_plen(), st, sn);
       if (next != payload_len) {
         payload_len = next;
         memcpy(g_st_sent, st, sn);
@@ -2733,7 +2845,7 @@ static void mlrs_rx_prepare_tlm() {
       mlrs_mavlinkx_ingest_mav(tmp, n);
     } else if (!mavlinkx_try_mux_item(payload, &payload_len, tmp, n)) {
       payload_len =
-          mavlinkx_fill_mux(payload, payload_len, FRAME_RX_PAYLOAD_LEN);
+          mavlinkx_fill_mux(payload, payload_len, dl_plen());
       pack_rx_frame(&g_rx_frame, seq, g_lq, false, payload, payload_len);
       g_rx_frame_valid = 1;
       g_tlm_ready = 1;
@@ -2770,7 +2882,7 @@ static void mlrs_rx_prepare_tlm() {
     }
   }
   payload_len =
-      mavlinkx_fill_mux(payload, payload_len, FRAME_RX_PAYLOAD_LEN);
+      mavlinkx_fill_mux(payload, payload_len, dl_plen());
   pack_rx_frame(&g_rx_frame, seq, g_lq, false, payload, payload_len);
   g_rx_frame_valid = 1;
   g_tlm_ready = 1;
@@ -2823,6 +2935,7 @@ static void mlrs_rx_air_tx(tRxFrame *frame) {
   }
   g_tlm_busy = 1;
   g_tlm_busy_ms = millis();
+  mlrs_radio_len(true, false);
   Radio.TXnb((uint8_t *)frame, false, nullptr, mlrs_tx_radio());
   ++g_tx_sent;
 }
@@ -3331,6 +3444,7 @@ static void start_mlrs() {
 #if !MLRS_OTA_IS_TX
   g_rx_frame_valid = 0;
   g_tlm_slot_pending = 0;
+  mlrs_radio_len(false, false);
   Radio.RXnb();
 #endif
   printf("[mLRS] air protocol started (%s/%s, sync=0x%04X freq=%lu hop=0/%u)\n",
@@ -3339,12 +3453,12 @@ static void start_mlrs() {
          (unsigned)g_fhss_count);
   printf("[mLRS] overlay %s payload TX=%u RX=%u tag=%u ctr=%lu\n",
          MLRS_OVERLAY_ID, (unsigned)FRAME_TX_PAYLOAD_LEN,
-         (unsigned)FRAME_RX_PAYLOAD_LEN, (unsigned)FRAME_GCM_TAG_LEN,
+         (unsigned)dl_plen(), (unsigned)FRAME_GCM_TAG_LEN,
          (unsigned long)g_send_counter);
   printf("[mLRS] AES-GCM backend=%s secret=%s\n", mlrs_gcm_backend_name(),
          g_secret_ok ? "ok" : "MISSING");
   printf("[mLRS] mux MBridge Lua + CRSF + MAVLinkX in %u/%u-byte payloads\n",
-         (unsigned)FRAME_TX_PAYLOAD_LEN, (unsigned)FRAME_RX_PAYLOAD_LEN);
+         (unsigned)FRAME_TX_PAYLOAD_LEN, (unsigned)dl_plen());
   printf("[mLRS] mavlinkx compress=%s (19Hz only, stock X4)\n",
          sanitize_rate(g_rate) == MLRS_RATE_19HZ ? "on" : "off");
   printf("[mLRS] arq downlink retry=1 (stock), prep-ahead\n");
@@ -3425,6 +3539,7 @@ static void stop_mlrs() {
   FHSSsetCurrIndex(0);
   OtaNonce = 0;
   g_lock_first_elrs_sync = true;
+  mlrs_radio_len(false, false);
   Radio.RXnb();
 #endif
   printf("[mLRS] restored ELRS air protocol\n");
@@ -3773,6 +3888,7 @@ extern "C" void mlrs_ota_loop(void) {
       fhss_hop();
     }
     g_fhss_do_hop = 0;
+    mlrs_radio_len(false, false);
     Radio.SetFrequencyReg(fhss_curr(), SX12XX_Radio_All, true, 0);
   }
   /* Seal the next downlink while this one is on air (g_tlm_busy) or

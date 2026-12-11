@@ -70,7 +70,7 @@ public:
     bool (*RXdoneCallback)(rx_status crcFail); //function pointer for callback
     void (*TXdoneCallback)(); //function pointer for callback
 
-    #define RXBuffSize 128 // mLRS frames are 99 bytes (upstream: 16)
+    #define RXBuffSize 256 // mLRS frames: 99 bytes, large FLRC downlink 240 (upstream: 16)
     WORD_ALIGNED_ATTR uint8_t RXdataBuffer[RXBuffSize];
     WORD_ALIGNED_ATTR uint8_t RXdataBufferSecond[RXBuffSize];
 

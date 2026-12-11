@@ -795,3 +795,56 @@ away (about 12 MHz on FCC915, on the 1 MHz plan too, and 40 MHz on 2.4 GHz), far
 bandwidth; the TX_DONE gate already waits for both radios; diversity receive
 and the per-radio FIFO clear are modulation-independent. FLRC has no
 crossband (dual-band) rate. mLRS transmits from one radio in all modes.
+
+## mLRS large downlink frame on the FLRC rates (2026-12-11)
+
+The FLRC rates left most of each slot empty (a 99-byte frame is under 2 ms on
+air at 650 kbps). The receiver's reply is now a larger frame on those rates;
+the 99-byte uplink (sticks, commands) is unchanged, and so is every non-FLRC
+rate (the standard downlink frame is byte for byte what it was).
+
+| Rate | Downlink frame / payload | Reply on air | Downlink, reply every other slot |
+|---|---|---|---|
+| 915 `FLRC111` (650 kbps, CR 3/4) | 240 / 211 bytes | 4.1 ms | about 94 kbps (was 31) |
+| 915 `FLRC50` (260 kbps, CR 3/4) | 240 / 211 bytes | 10.2 ms | about 42 kbps (was 14) |
+| 2.4 GHz `FLRC111` (650 kbps, CR 1/2) | 160 / 131 bytes | 4.1 ms | about 58 kbps (was 31) |
+
+Figures are payload bytes times replies per second; nothing is measured.
+Uplink plus reply fit the slot with 2 to 3 ms to spare for turn-around and
+processing (5 ms on FLRC50); whether the port meets that is untested.
+
+How:
+
+- Frame (`src/mlrs_ota/mlrs_ota.cpp`): header 11 + payload + GCM tag 16 + CRC
+  2, with the payload size from `dl_plen()` per rate. The tag and CRC follow
+  the payload, located by `rx_tag()` / `rx_get_crc()` / `rx_set_crc()`. The
+  payload length needs 8 bits: 7 in `payload_len` plus the two spare status
+  bits (zero in standard frames; inside the authenticated header).
+- Radio: FLRC packets are fixed length and the two directions now differ, so
+  the packet length is set per direction (`SetFlrcPayloadLength()`, one short
+  command, from FS): before each transmit and before each receive. No-op on
+  other modems and when the length is already right.
+- Driver: packet buffers 128 -> 256/264 bytes, fast SPI path 128 -> 256.
+- Encryption: the hardware AES-GCM path took at most 96 bytes per call (our
+  buffer, not the chip's limit); now 240, and the start-up cross-check runs at
+  that size. If the hardware path fails the check, software AES is used as
+  before; its speed on 211 bytes is not measured.
+
+Limits and open points:
+
+- The reply is still sent every other slot on these rates (as before). Every
+  slot would double the figures; it needs the seal/open time measured first.
+- No Gemini split (different data on each radio) in mLRS; replies go from one
+  radio as before.
+- The air link is no longer the bottleneck at these rates: a MAVLink serial
+  port at 57,600 or 115,200 baud supplies only 46 to 92 kbps. Use 230,400 or
+  more on the flight controller to fill it.
+- A lost reply now loses up to 211 bytes instead of 70 (resent by the
+  existing retry).
+- Both ends must run this firmware (as for all mLRS modes here).
+
+Tests: `tests/mlrs_frame/run.cmd` (byte layout: standard frame identical to
+the old struct, large frame offsets); the length field is checked by a
+`static_assert` evaluated by the ARM compiler (`rx_plen_selfcheck`), because
+bitfield layout differs on the host compiler; `tests/mlrs_gcm_hw` passes at
+the new size. All presets build. Not run on hardware.

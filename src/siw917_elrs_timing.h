@@ -341,7 +341,7 @@
  * 94). The byte-by-byte FIFO loop is not limited to 64 bytes of hardware FIFO.
  */
 #ifndef LR1121_FAST_SPI_MAX_BYTES
-#define LR1121_FAST_SPI_MAX_BYTES 128U
+#define LR1121_FAST_SPI_MAX_BYTES 256U /* mLRS large FLRC downlink: 240-byte frames */
 #endif
 
 /*
