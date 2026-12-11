@@ -495,6 +495,7 @@ CopyCodec::decode(uint8_t *out, uint8_t *in, const uint32_t len) {
 
 LR1121Driver::LR1121Driver() : SX12xxDriverCommon() {
   useFSK = false;
+  useFLRC = false;
   rxContinuousActive = false;
   rxFifoStageActive = false;
   txInProgress = false;
@@ -699,6 +700,7 @@ void LR1121Driver::Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t regfreq,
   delay(5);
 
   useFSK = setFSKModulation;
+  useFLRC = false;
   siw917_gfsk_fail_dump_count = 0;
   siw917_lora_fail_dump_count = 0;
   siw917_rx_fifo_payload_offset = LR2021_RX_FIFO_COMMAND_PHASE_BYTES;
@@ -813,6 +815,98 @@ void LR1121Driver::Config(uint8_t bw, uint8_t sf, uint8_t cr, uint32_t regfreq,
 #if SIW917_ELRS_RF_RATE_DIAG
   DBGLN("Config complete");
 #endif
+}
+
+void LR1121Driver::SetFlrcParams(uint8_t bitrateBw, uint8_t cr,
+                                 uint8_t pulseShape, uint8_t agcPreamble,
+                                 uint32_t syncWord,
+                                 SX12XX_Radio_Number_t radioNumber) {
+  // 18.4.1 SetFlrcModulationParams: bitrate_bw, cr(7:4) | pulse_shape(3:0).
+  uint8_t mod[2] = {bitrateBw, (uint8_t)((cr & 0x0F) << 4 | (pulseShape & 0x0F))};
+  hal.WriteCommand(LR20XX_FLRC_SET_MODULATION_PARAMS, mod, sizeof(mod),
+                   radioNumber);
+  // 18.4.2 SetFlrcPacketParams:
+  //   byte 0: agc_pbl_len(5:2), sync_len(1:0) = 2 (32 bits, in 2-byte units)
+  //   byte 1: sync_tx(7:6) = 1, sync_match(5:3) = MATCH_1, pkt_format(2) =
+  //           fixed, crc(1:0) = off
+  //   bytes 2-3: payload length
+  uint8_t pkt[4] = {
+      (uint8_t)((agcPreamble & 0x0F) << 2 | 0x02),
+      (uint8_t)(1U << 6 | 1U << 3 | 1U << 2 | 0x00),
+      0,
+      PayloadLength,
+  };
+  hal.WriteCommand(LR20XX_FLRC_SET_PACKET_PARAMS, pkt, sizeof(pkt),
+                   radioNumber);
+  // 18.4.5 SetFlrcSyncword: sync word 1, 32 bits.
+  uint8_t sw[5] = {1, (uint8_t)(syncWord >> 24), (uint8_t)(syncWord >> 16),
+                   (uint8_t)(syncWord >> 8), (uint8_t)syncWord};
+  hal.WriteCommand(LR20XX_FLRC_SET_SYNCWORD, sw, sizeof(sw), radioNumber);
+}
+
+void LR1121Driver::ConfigFlrc(uint8_t bitrateBw, uint8_t cr,
+                              uint8_t pulseShape, uint32_t regfreq,
+                              uint8_t agcPreamble, uint32_t syncWord,
+                              uint8_t _PayloadLength,
+                              SX12XX_Radio_Number_t radioNumber) {
+  // Same order as Config(): packet setup, RX path, CalibFE from FS,
+  // frequency, PA/power, then the packet setup again so calibration and the
+  // frequency change are not the last operations.
+  struct ConfigBusyScope {
+    ConfigBusyScope() { siw917_lr2021_config_active = true; }
+    ~ConfigBusyScope() { siw917_lr2021_config_active = false; }
+  } configBusyScope;
+  preparedTxValid = false;
+  PayloadLength = _PayloadLength;
+  const bool isSubGHz = regfreq < 1000000000;
+  if (radioNumber & SX12XX_Radio_1)
+    radio1isSubGHz = isSubGHz;
+  if (radioNumber & SX12XX_Radio_2)
+    radio2isSubGHz = isSubGHz;
+  IQinverted = false;
+
+  SetMode(LR1121_MODE_STDBY_XOSC, radioNumber);
+  delay(5); // as Config(): let the XOSC settle before SetPacketType
+
+  useFSK = false;
+  useFLRC = true;
+  rxFifoStageActive = false;
+  siw917_rx_fifo_payload_offset = LR2021_RX_FIFO_COMMAND_PHASE_BYTES;
+  codec = &copyCodec;
+
+  uint8_t type[1] = {LR20XX_PACKET_TYPE_FLRC};
+  hal.WriteCommand(LR20XX_RADIO_SET_PACKET_TYPE, type, sizeof(type),
+                   radioNumber);
+  SetFlrcParams(bitrateBw, cr, pulseShape, agcPreamble, syncWord, radioNumber);
+
+  // Semtech's FLRC sensitivity figures (Tables 3-12, 3-13) are measured with
+  // rx_boost = 7 on both paths (7.3.2: LoRa/FSK defaults are 0 LF, 4 HF).
+  uint8_t rxPath[2] = {
+      (uint8_t)(isSubGHz ? LR20XX_RX_PATH_LF : LR20XX_RX_PATH_HF), 7};
+  hal.WriteCommand(LR20XX_RADIO_SET_RX_PATH, rxPath, sizeof(rxPath),
+                   radioNumber);
+  SetMode(LR1121_MODE_FS, radioNumber);
+  if (isSubGHz) {
+    CalibrateFrontEndSubGhzBand(regfreq, radioNumber);
+  } else {
+    CalibrateFrontEnd24GSet(radioNumber);
+  }
+  SetFrequencyReg(regfreq, radioNumber, false);
+  ClearIrqStatus(radioNumber);
+
+  SetPaConfig(isSubGHz, radioNumber);
+  if (PayloadLength > 0) {
+    siw917_last_payload_length = PayloadLength;
+  }
+  pwrForceUpdate = true;
+  CommitOutputPower();
+
+  hal.WriteCommand(LR20XX_RADIO_SET_RX_PATH, rxPath, sizeof(rxPath),
+                   radioNumber);
+  SetFlrcParams(bitrateBw, cr, pulseShape, agcPreamble, syncWord, radioNumber);
+  ClearRxFifo(radioNumber);
+  SetDioIrqParams();
+  ClearIrqStatus(radioNumber);
 }
 
 void LR1121Driver::ConfigModParamsFSK(uint32_t Bitrate, uint8_t BWF,
@@ -2288,9 +2382,10 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::DecodeRssiSnr(
   uint16_t rawRssi = 0;
   int8_t snrRaw = 0;
 
-  if (useFSK) {
+  if (useFSK || useFLRC) {
     // LR20xx GFSK: status[2], len[2], rssi_avg_msb, rssi_sync_msb,
-    // flags/lsbs, lqi.
+    // flags/lsbs, lqi. FLRC (GetFlrcPacketStatus, Table 18-9) has the same
+    // layout up to the flags byte, with rssi_avg's LSB in the same bit.
     rawRssi =
         ((uint16_t)buf[4] << 1) | (uint16_t)((buf[6] & 0x04) >> 2);
   } else {
@@ -2351,7 +2446,7 @@ LR1121Driver::RXnbISR(SX12XX_Radio_Number_t radioNumber) {
   uint8_t rxReadLength = (uint8_t)(effectivePayloadLength + fifoPayloadOffset);
 #if defined(SIW917_ELRS_DISCONNECTED_SCAN_DIAG) &&                              \
     SIW917_ELRS_DISCONNECTED_SCAN_DIAG
-  if (!useFSK && connectionState == disconnected) {
+  if (!useFSK && !useFLRC && connectionState == disconnected) {
     const uint8_t guardedReadLength =
         (uint8_t)(effectivePayloadLength + LR2021_RX_FIFO_COMMAND_PHASE_BYTES +
                   LR2021_RX_FIFO_DISCONNECTED_GUARD_BYTES);
@@ -2391,7 +2486,7 @@ LR1121Driver::RXnbISR(SX12XX_Radio_Number_t radioNumber) {
   uint8_t syncType = 0xFF;
   bool crcAny = false;
   bool crcSync = false;
-  if (!useFSK && connectionState == disconnected) {
+  if (!useFSK && !useFLRC && connectionState == disconnected) {
     crcSync =
         siw917FindOtaCrcMatch(rx_buf, rxReadLength, effectivePayloadLength,
                               true, &syncOffset, &syncNonce, &syncType);
@@ -2431,7 +2526,7 @@ LR1121Driver::RXnbISR(SX12XX_Radio_Number_t radioNumber) {
 #endif
 #if defined(SIW917_ELRS_DISCONNECTED_SCAN_DIAG) &&                              \
     SIW917_ELRS_DISCONNECTED_SCAN_DIAG
-    if (SIW917_ELRS_LR2021_LORA_FAIL_DUMP && !useFSK &&
+    if (SIW917_ELRS_LR2021_LORA_FAIL_DUMP && !useFSK && !useFLRC &&
         connectionState == disconnected &&
         siw917_lora_fail_dump_count < 4) {
       WORD_ALIGNED_ATTR uint8_t pktStatus[LR20XX_RESPONSE_STATUS_LEN + 6] = {};
@@ -2669,7 +2764,8 @@ LR1121Driver::GetLastPacketStats() {
   // SIW917_ELRS_LR2021_SKIP_PACKET_STATUS is applied at the ELRS RX call site
   // (elrs_main.cpp). Callers that ask for stats (upstream TX, mLRS) get them.
   const uint16_t packetStatusCommand =
-      useFSK ? static_cast<uint16_t>(LR20XX_FSK_GET_PACKET_STATUS)
+      useFLRC ? static_cast<uint16_t>(LR20XX_FLRC_GET_PACKET_STATUS)
+      : useFSK ? static_cast<uint16_t>(LR20XX_FSK_GET_PACKET_STATUS)
              : static_cast<uint16_t>(LR20XX_LORA_GET_PACKET_STATUS);
   hal.WriteCommand(packetStatusCommand, processingPacketRadio);
   hal.ReadCommand(pktStatus, sizeof(pktStatus), processingPacketRadio);

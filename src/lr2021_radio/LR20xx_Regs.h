@@ -119,6 +119,30 @@ typedef enum {
   LR20XX_FSK_GET_PACKET_STATUS = 0x0247,
 } lr20xx_fsk_opcode_t;
 
+// FLRC (LR2021 only), datasheet Rev. 2.2 section 18.4.
+typedef enum {
+  LR20XX_FLRC_SET_MODULATION_PARAMS = 0x0248,
+  LR20XX_FLRC_SET_PACKET_PARAMS = 0x0249,
+  LR20XX_FLRC_GET_RX_STATS = 0x024A,
+  LR20XX_FLRC_GET_PACKET_STATUS = 0x024B,
+  LR20XX_FLRC_SET_SYNCWORD = 0x024C,
+} lr20xx_flrc_opcode_t;
+
+// SetFlrcModulationParams bitrate_bw (Table 18-4).
+#define LR20XX_FLRC_BR_650_BW_740 0x04U
+#define LR20XX_FLRC_BR_520_BW_571 0x05U
+#define LR20XX_FLRC_BR_325_BW_357 0x06U
+#define LR20XX_FLRC_BR_260_BW_307 0x07U
+// cr
+#define LR20XX_FLRC_CR_1_2 0x0U
+#define LR20XX_FLRC_CR_3_4 0x1U
+#define LR20XX_FLRC_CR_2_3 0x3U
+// pulse_shape
+#define LR20XX_FLRC_PULSE_BT_0_5 0x5U
+#define LR20XX_FLRC_PULSE_BT_1_0 0x7U
+// SetFlrcPacketParams agc_pbl_len: 0x07 = 32 bits.
+#define LR20XX_FLRC_AGC_PREAMBLE_32_BITS 0x07U
+
 typedef enum {
   LR20XX_PACKET_TYPE_LORA = 0x00,
   LR20XX_PACKET_TYPE_GFSK = 0x02,

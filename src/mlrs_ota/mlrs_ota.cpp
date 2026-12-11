@@ -11,6 +11,9 @@
 #include "siw917_elrs_timing.h"
 #include "LR1121.h"
 #include "LR1121_Regs.h"
+#if MLRS_HAVE_FLRC
+#include "LR20xx_Regs.h"
+#endif
 #include "common.h"
 #include "crsf_protocol.h"
 #include "device.h"
@@ -139,27 +142,48 @@ typedef struct {
   uint8_t sf;
   uint8_t cr;
   uint8_t preamble;
-  uint8_t is_fsk;
+  uint8_t modem; /* MLRS_MODEM_*; FLRC rows: bw = bitrate_bw, sf = pulse
+                  * shape, cr = coding rate, preamble = AGC preamble code */
   uint8_t hop_count;
+  int8_t sens_dbm; /* receiver sensitivity, for TX dynamic power */
   const char *name;
 } mlrs_rate_cfg_t;
+
+enum { MLRS_MODEM_LORA = 0, MLRS_MODEM_FSK = 1, MLRS_MODEM_FLRC = 2 };
 
 static const mlrs_rate_cfg_t kRates[MLRS_BAND_COUNT][MLRS_RATE_COUNT] = {
     {
         {32000, LR11XX_RADIO_LORA_BW_500, LR11XX_RADIO_LORA_SF5,
-         LR11XX_RADIO_LORA_CR_4_5, 12, 0, 25, "31Hz"},
+         LR11XX_RADIO_LORA_CR_4_5, 12, MLRS_MODEM_LORA, 25, -112, "31Hz"},
         {53000, LR11XX_RADIO_LORA_BW_500, LR11XX_RADIO_LORA_SF6,
-         LR11XX_RADIO_LORA_CR_4_5, 12, 0, 25, "19Hz"},
+         LR11XX_RADIO_LORA_CR_4_5, 12, MLRS_MODEM_LORA, 25, -117, "19Hz"},
         /* ELRS Config FSK: bw*10k=bitrate, sf=GFSK BW, cr*1k=fdev. */
-        {20000, 10, LR11XX_RADIO_GFSK_BW_312000, 50, 16, 1, 25, "FSK50"},
+        {20000, 10, LR11XX_RADIO_GFSK_BW_312000, 50, 16, MLRS_MODEM_FSK, 25,
+         -105, "FSK50"},
+#if MLRS_HAVE_FLRC
+        /* LR2021 sub-GHz FLRC: 260 kbps (307 kHz, inside the 500 kHz FCC
+         * hopping limit), CR 3/4: -111 dBm (DS Table 3-12), 99 bytes in about
+         * 4.4 ms on air. 50 Hz like FSK50, with LoRa SF5's range. */
+        {20000, LR20XX_FLRC_BR_260_BW_307, LR20XX_FLRC_PULSE_BT_0_5,
+         LR20XX_FLRC_CR_3_4, LR20XX_FLRC_AGC_PREAMBLE_32_BITS, MLRS_MODEM_FLRC,
+         25, -111, "FLRC50"},
+#endif
     },
     {
         {20000, LR11XX_RADIO_LORA_BW_800, LR11XX_RADIO_LORA_SF5,
-         LR11XX_RADIO_LORA_CR_LI_4_5, 12, 0, 24, "50Hz"},
+         LR11XX_RADIO_LORA_CR_LI_4_5, 12, MLRS_MODEM_LORA, 24, -105, "50Hz"},
         {32000, LR11XX_RADIO_LORA_BW_800, LR11XX_RADIO_LORA_SF6,
-         LR11XX_RADIO_LORA_CR_LI_4_5, 12, 0, 18, "31Hz"},
+         LR11XX_RADIO_LORA_CR_LI_4_5, 12, MLRS_MODEM_LORA, 18, -108, "31Hz"},
         {53000, LR11XX_RADIO_LORA_BW_800, LR11XX_RADIO_LORA_SF7,
-         LR11XX_RADIO_LORA_CR_LI_4_5, 12, 0, 12, "19Hz"},
+         LR11XX_RADIO_LORA_CR_LI_4_5, 12, MLRS_MODEM_LORA, 12, -112, "19Hz"},
+#if MLRS_HAVE_FLRC
+        /* Stock mLRS FLRC_111HZ (SX1280): 650 kbps, CR 1/2, 32-bit AGC
+         * preamble and sync, fixed length, chip CRC off; mLRS gives -104 dBm.
+         * 99 bytes in about 2.6 ms on air; 9 ms slots, tlm every other slot. */
+        {9000, LR20XX_FLRC_BR_650_BW_740, LR20XX_FLRC_PULSE_BT_0_5,
+         LR20XX_FLRC_CR_1_2, LR20XX_FLRC_AGC_PREAMBLE_32_BITS, MLRS_MODEM_FLRC,
+         24, -104, "FLRC111"},
+#endif
     },
 };
 
@@ -1204,26 +1228,7 @@ static uint32_t g_dyn_last_tlm_ms = 0;
 static uint8_t g_dyn_rate = 0xFF;
 
 static int8_t mlrs_rx_sensitivity() {
-  const mlrs_rate_cfg_t *rate = current_rate_cfg();
-  if (sanitize_band(g_band) == MLRS_BAND_24) {
-    if (rate->is_fsk) {
-      return -105;
-    }
-    if (sanitize_rate(g_rate) == 0) {
-      return -105;
-    }
-    if (sanitize_rate(g_rate) == 1) {
-      return -108;
-    }
-    return -112;
-  }
-  if (rate->is_fsk) {
-    return -105;
-  }
-  if (sanitize_rate(g_rate) == 0) {
-    return -112;
-  }
-  return -117;
+  return current_rate_cfg()->sens_dbm;
 }
 
 extern bool isArmed;
@@ -2055,17 +2060,45 @@ static uint8_t open_rx_gcm(tRxFrame *frame) {
 }
 #endif
 
+#if MLRS_HAVE_FLRC
+/* 32-bit FLRC sync word from the bind-derived 16-bit one: the word and its
+ * complement, so it always has 16 ones and 16 zeros. The SX1280 FLRC errata
+ * pairs (0x8C38, 0x630E in the top bytes; ExpressLRS swaps them) are swapped
+ * the same way, harmless on the LR2021. */
+static uint32_t flrc_sync_word() {
+  uint32_t sw = ((uint32_t)g_sync_word << 16) | (uint16_t)~g_sync_word;
+  const uint16_t top = (uint16_t)(sw >> 16);
+  if (top == 0x8C38U || top == 0x630EU) {
+    sw = ((sw & 0x00FF0000U) << 8) | ((sw & 0xFF000000U) >> 8) |
+         (sw & 0x0000FFFFU);
+  }
+  return sw;
+}
+#endif
+
 static void configure_mlrs_radio() {
   const mlrs_rate_cfg_t *rate = current_rate_cfg();
   const uint32_t freq = fhss_curr();
   const uint8_t sync1 = (uint8_t)(g_sync_word >> 8);
   const uint8_t sync2 = (uint8_t)(g_sync_word & 0xFF);
-  if (rate->is_fsk) {
+  const bool fsk = rate->modem == MLRS_MODEM_FSK;
+#if MLRS_HAVE_FLRC
+  if (rate->modem == MLRS_MODEM_FLRC) {
+    const uint32_t sw = flrc_sync_word();
+    Radio.ConfigFlrc(rate->bw, rate->cr, rate->sf, freq, rate->preamble, sw,
+                     FRAME_TX_RX_LEN, SX12XX_Radio_All);
+    Radio.SetFrequencyReg(freq, SX12XX_Radio_All, false, 0);
+    printf("[mLRS] FLRC %s plen=%u sync=%08lX freq=%lu\n", rate->name,
+           (unsigned)FRAME_TX_RX_LEN, (unsigned long)sw, (unsigned long)freq);
+    return;
+  }
+#endif
+  if (fsk) {
     delay(5);
   }
 #if defined(SIW917_ELRS_USE_UPSTREAM_TX_MAIN) || defined(SIW917_ELRS_TARGET_TX)
   RadioBandMod::Combined modulation = RadioBandMod::Combined::LORA_900;
-  if (rate->is_fsk) {
+  if (fsk) {
     modulation = RadioBandMod::Combined::GFSK_900;
   } else if (g_band == MLRS_BAND_24) {
     modulation = RadioBandMod::Combined::LORA_2G4;
@@ -2074,12 +2107,12 @@ static void configure_mlrs_radio() {
                FRAME_TX_RX_LEN, modulation, sync1, sync2, SX12XX_Radio_All);
 #else
   Radio.Config(rate->bw, rate->sf, rate->cr, freq, rate->preamble, false,
-               FRAME_TX_RX_LEN, rate->is_fsk != 0, sync1, sync2,
+               FRAME_TX_RX_LEN, fsk, sync1, sync2,
                SX12XX_Radio_All);
 #endif
   calib_image_for_freq(freq);
   Radio.SetFrequencyReg(freq, SX12XX_Radio_All, false, 0);
-  if (rate->is_fsk) {
+  if (fsk) {
     delay(5);
     printf("[mLRS] GFSK 100kbps BW=312k fdev=50k plen=%u\n",
            (unsigned)FRAME_TX_RX_LEN);

@@ -646,3 +646,47 @@ four 2.4 GHz FLRC rates, and a per-board choice of DC-DC or LDO regulator
 Host test: `tests/lr20xx_pa/run.cmd` checks every whole-dB row against the
 datasheet tables, the clamps, and that the HF duty stays in 16..31. All
 presets build. Not run on hardware.
+
+## mLRS FLRC rates on both bands (2026-12-11)
+
+The LR2021 has an FLRC modem (GMSK with convolutional FEC, SX1280-compatible)
+on **both** bands; the LR1121 has none. Stock mLRS has FLRC only on SX1280
+(2.4 GHz, mode `FLRC_111HZ`), and upstream ExpressLRS's LR2021 driver uses it
+only for 2.4 GHz rates, because both inherited FLRC from the 2.4 GHz-only
+SX1280. Semtech characterises it on sub-GHz too (DS Rev. 2.2, Table 3-12).
+
+**Driver** (`src/lr2021_radio/LR1121.cpp`): `ConfigFlrc()` sets packet type FLRC,
+modulation (bit rate/bandwidth, coding rate, Gaussian BT), packet parameters
+(32-bit AGC preamble, 32-bit sync word 1, fixed length, chip CRC off) and the
+sync word, then follows `Config()`'s sequence (RX path, CalibFE from FS,
+frequency, PA and power, packet setup again). RX boost 7 on both paths, as in
+Semtech's FLRC sensitivity tables. Packet status (RSSI) uses
+GetFlrcPacketStatus. `Config()` returns the radio to LoRa/GFSK, so switching
+back to ELRS is unchanged; the ELRS rate tables have no FLRC rows.
+
+**mLRS** (`src/mlrs_ota/`): a fourth rate on each band, LR2021 builds only
+(dev-kit LR1121 builds keep three):
+
+| Rate | Band | FLRC setting | On air (99 bytes) | Slot | Sensitivity |
+|---|---|---|---|---|---|
+| `FLRC50` | 915 MHz | 260 kbps, 307 kHz, CR 3/4, BT 0.5 | 4.4 ms | 20 ms, tlm every other slot | -111 dBm (DS Table 3-12) |
+| `FLRC111` | 2.4 GHz | 650 kbps, 740 kHz, CR 1/2, BT 0.5 | 2.6 ms | 9 ms, tlm every other slot | -104 dBm (stock mLRS's figure) |
+
+For comparison, the 915 MHz `31Hz` rate (LoRa SF5, 500 kHz) is listed at
+-112 dBm with 32 ms slots: `FLRC50` aims at about the same range at 50 Hz.
+On-air times from DS section 18.3 (85 uncoded bits + coded payload and
+tail). The sync word is the bind-derived 16-bit word and its complement (16
+ones, 16 zeros). Chip CRC is off as in stock mLRS: frames carry their own CRC
+and the GCM tag. Each rate's sensitivity is now a table field (used by TX
+dynamic power) instead of index checks. The rate is sent in a 2-bit frame
+field, so four rates per band is the limit; the RX rate scan now cycles four.
+
+**Sub-GHz regulatory, not settled:** US 902-928 MHz frequency hopping allows
+a 20 dB bandwidth of up to 500 kHz (with at least 25 channels, which the 915
+list has). 260 kbps FLRC with BT 0.5 should be well inside that, but its
+occupied bandwidth has not been measured. Faster FLRC settings (520 kbps and
+up) would not fit, which is why `FLRC50` uses 260 kbps.
+
+Not interoperable with stock mLRS (our frames and encryption differ anyway).
+Builds: all presets; host tests unchanged and passing. Not run on hardware;
+the 9 ms `FLRC111` slot in particular needs checking on a board.
