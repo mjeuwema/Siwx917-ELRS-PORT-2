@@ -571,6 +571,32 @@ extern \"C\" void siw917_tx_publish_mlrs_linkstats(void)
     string(REPLACE "${old_linkstats_send}" "${new_linkstats_send}"
         source_text "${source_text}")
 
+    # 1 MHz channel plan for the wide sub-GHz FLRC rate (src/siw917_fhss_wide.h):
+    # select it in SetRFLinkRate before the first frequency is read, and
+    # re-apply it after the hop sequence is re-randomised. The rate is
+    # recognised by modulation (FLRC, not 2.4 GHz, 650 kbps = 0x04) so this
+    # also compiles where the rate does not exist (LR1121 builds).
+    set(old_fhss_band "  FHSSusePrimaryFreqBand = !RadioBandMod::isB2G4(ModParams->radio_type);")
+    set(new_fhss_band "  siw917FhssSelectWide915(RadioBandMod::isFLRC(ModParams->radio_type) &&
+                          !RadioBandMod::isB2G4(ModParams->radio_type) && ModParams->bw == 0x04,
+                          OtaGetUidSeed());
+${old_fhss_band}")
+    set(old_fhss_rand "FHSSrandomiseFHSSsequence(OtaGetUidSeed());")
+    set(new_fhss_rand "FHSSrandomiseFHSSsequence(OtaGetUidSeed());
+    siw917FhssReapply(OtaGetUidSeed());")
+    set(old_fhss_inc "#include \"rxtx_common.h\"")
+    foreach(patch_name IN ITEMS fhss_band fhss_rand fhss_inc)
+        string(FIND "${source_text}" "${old_${patch_name}}" patch_offset)
+        if(patch_offset EQUAL -1)
+            message(FATAL_ERROR
+                "SiW917 TX wide FHSS plan (${patch_name}) patch no longer matches ${input_file}")
+        endif()
+    endforeach()
+    string(REPLACE "${old_fhss_band}" "${new_fhss_band}" source_text "${source_text}")
+    string(REPLACE "${old_fhss_rand}" "${new_fhss_rand}" source_text "${source_text}")
+    string(REPLACE "${old_fhss_inc}" "${old_fhss_inc}\n#include \"siw917_fhss_wide.h\""
+        source_text "${source_text}")
+
     set(output_dir "${CMAKE_CURRENT_BINARY_DIR}/siw917_upstream_transport")
     set(output_file "${output_dir}/tx_main.cpp")
     file(MAKE_DIRECTORY "${output_dir}")
@@ -883,6 +909,7 @@ set(ELRS_PLATFORM_SOURCES
     "../src/elrs_cpp/hal/elrs_task_wakeup.cpp"
     "../src/siw917_mavlink_wifi.c"
     "../src/mlrs_ota/mlrs_ota.cpp"
+    "../src/siw917_fhss_wide.cpp"
     "../src/mlrs_ota/mlrs_aes_gcm.cpp"
     "../src/mlrs_ota/mlrs_mavlinkx.cpp"
     ${ELRS_MAIN_SOURCE}

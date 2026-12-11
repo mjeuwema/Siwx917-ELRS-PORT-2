@@ -770,14 +770,28 @@ mLRS has four rate slots per band (2-bit field), so on LR2021 builds the
 `31Hz;19Hz;FSK50`. A saved mLRS 915 rate of 2 therefore means FLRC50 on
 these builds; both ends must run this firmware anyway.
 
-Channel spacing is unchanged: 600 kHz on FCC915 (ExpressLRS 40 channels, mLRS
-43), narrower than the 740 kHz signal, so neighbouring channels overlap. One
-link uses one channel at a time. EU 868 rules are much tighter for wide
-signals; these rates are meant for the US 915 setting.
+**1 MHz channel plan for these two rates** (added the same day): 903.0 to
+926.0 MHz in 1 MHz steps, 24 channels, so the 740 kHz signal no longer
+overlaps its neighbours. All other rates keep their channels.
+
+- ExpressLRS (`src/siw917_fhss_wide.cpp`): for `RATE_FLRC_900_1000HZ` on the
+  FCC915 domain, both ends switch the primary band to that plan (sync channel
+  915.0 MHz) and rebuild the hop sequence with upstream's own builder from the
+  same UID seed (builder, RNG and seed formula are identical on RX and TX).
+  Other domains keep their own channels. The RX calls it from SetRFLinkRate;
+  the TX's build copy of upstream `tx_main.cpp` gets the same two calls. The
+  plan is re-applied after the hop sequence is re-randomised (bind change).
+- mLRS: `FLRC111` on 915 MHz picks 18 hop channels from the same 24-channel
+  grid (915.0 MHz kept out as the bind channel) instead of 25 from the
+  600 kHz list.
+
+Both ends must run this firmware for these rates; a TX and RX that disagreed
+on the plan would not link. EU 868 rules are much tighter for wide signals;
+these rates are meant for the US 915 setting.
 
 **Gemini with FLRC:** works by construction, untested. `ConfigFlrc()` sets
 up both radios; in Gemini mode the second radio runs half the channel list
-away (about 12 MHz on FCC915, 40 MHz on 2.4 GHz), far more than any FLRC
+away (about 12 MHz on FCC915, on the 1 MHz plan too, and 40 MHz on 2.4 GHz), far more than any FLRC
 bandwidth; the TX_DONE gate already waits for both radios; diversity receive
 and the per-radio FIFO clear are modulation-independent. FLRC has no
 crossband (dual-band) rate. mLRS transmits from one radio in all modes.

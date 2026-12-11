@@ -14,6 +14,7 @@
 #if MLRS_HAVE_FLRC
 #include "LR20xx_Regs.h"
 #endif
+#include "siw917_fhss_wide.h"
 #include "common.h"
 #include "crsf_protocol.h"
 #include "device.h"
@@ -127,6 +128,12 @@ extern uint8_t uplinkLQ;
 #define FHSS_MAX_HOPS 25
 #define FHSS_NUM_915 25
 #define FHSS_BIND_CH_915 19
+/* 1 MHz plan for the 740 kHz wide 915 MHz FLRC rate: 903.0 .. 926.0 MHz, 24
+ * channels (the ELRS wide plan's grid), 915.0 MHz kept out as bind channel.
+ * 18 hops leave room for the "not next to the last channel" rule. */
+#define FHSS_LIST_915_WIDE_LEN 24
+#define FHSS_BIND_CH_915_WIDE 12
+#define FHSS_NUM_915_WIDE 18
 #define FHSS_LIST_24_LEN 80
 #define FHSS_BIND_CH_24 46
 #define MLRS_SWITCH_CMD 0xE1
@@ -170,7 +177,7 @@ static const mlrs_rate_cfg_t kRates[MLRS_BAND_COUNT][MLRS_RATE_COUNT] = {
          * uses one at a time). US rules: see docs, "wide sub-GHz FLRC". */
         {9000, LR20XX_FLRC_BR_650_BW_740, LR20XX_FLRC_PULSE_BT_0_5,
          LR20XX_FLRC_CR_3_4, LR20XX_FLRC_AGC_PREAMBLE_32_BITS, MLRS_MODEM_FLRC,
-         25, -107, "FLRC111"},
+         FHSS_NUM_915_WIDE, -107, "FLRC111"},
 #else
         /* ELRS Config FSK: bw*10k=bitrate, sf=GFSK BW, cr*1k=fdev. */
         {20000, 10, LR11XX_RADIO_GFSK_BW_312000, 50, 16, MLRS_MODEM_FSK, 25,
@@ -1437,11 +1444,27 @@ static void hop_reset_adapt() {
 #endif
 }
 
+/* The 915 MHz rate whose signal is wider than the 600 kHz channel list. */
+static bool mlrs_wide_915() {
+#if MLRS_HAVE_FLRC
+  const mlrs_rate_cfg_t *rate = current_rate_cfg();
+  return g_band != MLRS_BAND_24 && rate->modem == MLRS_MODEM_FLRC &&
+         rate->bw == LR20XX_FLRC_BR_650_BW_740;
+#else
+  return false;
+#endif
+}
+
 static void fhss_generate() {
+  const bool wide915 = mlrs_wide_915();
   const uint8_t list_len =
-      (g_band == MLRS_BAND_24) ? FHSS_LIST_24_LEN : kFhssListLen;
+      (g_band == MLRS_BAND_24) ? FHSS_LIST_24_LEN
+      : wide915                ? FHSS_LIST_915_WIDE_LEN
+                               : kFhssListLen;
   const uint8_t bind_ch =
-      (g_band == MLRS_BAND_24) ? FHSS_BIND_CH_24 : FHSS_BIND_CH_915;
+      (g_band == MLRS_BAND_24) ? FHSS_BIND_CH_24
+      : wide915                ? FHSS_BIND_CH_915_WIDE
+                               : FHSS_BIND_CH_915;
   g_fhss_count = current_rate_cfg()->hop_count;
   if (g_fhss_count > FHSS_MAX_HOPS) {
     g_fhss_count = FHSS_MAX_HOPS;
@@ -1489,6 +1512,8 @@ static void fhss_generate() {
     g_fhss_ch[k] = ch;
     if (g_band == MLRS_BAND_24) {
       g_fhss_list[k] = 2401000000UL + (uint32_t)ch * 1000000UL;
+    } else if (wide915) {
+      g_fhss_list[k] = 903000000UL + (uint32_t)ch * 1000000UL;
     } else {
       g_fhss_list[k] = kFhss915Hz[ch];
     }
@@ -3896,9 +3921,11 @@ extern "C" void mlrs_ota_on_bind_changed(void) {
         ((uint32_t)UID[2] << 24) | ((uint32_t)UID[3] << 16) |
         ((uint32_t)UID[4] << 8) | (UID[5] ^ (uint8_t)OTA_VERSION_ID);
     FHSSrandomiseFHSSsequence(seed);
+    siw917FhssReapply(seed);
   }
 #else
   FHSSrandomiseFHSSsequence(uidMacSeedGet());
+  siw917FhssReapply(uidMacSeedGet());
 #endif
   if (!g_active) {
     return;
