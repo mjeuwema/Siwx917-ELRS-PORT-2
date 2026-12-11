@@ -2164,7 +2164,7 @@ static void restore_elrs_radio() {
                (uint8_t)UID[5], (uint8_t)UID[4], SX12XX_Radio_All);
 #else
 #if MLRS_HAVE_FLRC
-  if (mod->radio_type == RADIO_TYPE_LR2021_FLRC_2G4) {
+  if (isLr2021FlrcRadioType(mod->radio_type)) {
     // Same setup as elrs_main SetRFLinkRate (upstream ExpressLRS FLRC).
     Radio.ConfigFlrc(mod->bw, mod->cr, mod->sf, freq,
                      (uint8_t)(mod->PreambleLen / 4U - 1U), OtaGetUidSeed(),

@@ -113,6 +113,12 @@ typedef enum : uint8_t
 
     RATE_LORA_DUAL_100HZ_8CH = 100,
     RATE_LORA_DUAL_150HZ,
+
+    // SiW917 firmware only (no upstream ExpressLRS equivalent): LR2021 FLRC
+    // on sub-GHz. Values well clear of upstream's ranges; the RX and the TX
+    // of this firmware must agree on them.
+    RATE_FLRC_900_500HZ = 200,
+    RATE_FLRC_900_333HZ_8CH,
 } expresslrs_RFrates_e;
 
 enum {
@@ -125,7 +131,14 @@ enum {
     RADIO_TYPE_SX128x_LORA,
     RADIO_TYPE_SX128x_FLRC,
     RADIO_TYPE_LR2021_FLRC_2G4, // LR2021 FLRC, upstream ExpressLRS 4.2 rates
+    RADIO_TYPE_LR2021_FLRC_900, // LR2021 FLRC sub-GHz, this firmware only
 };
+
+static inline bool isLr2021FlrcRadioType(uint8_t radioType)
+{
+    return radioType == RADIO_TYPE_LR2021_FLRC_2G4 ||
+           radioType == RADIO_TYPE_LR2021_FLRC_900;
+}
 
 typedef enum : uint8_t
 {
@@ -296,9 +309,10 @@ enum eAuxChannels : uint8_t
 extern SX127xDriver Radio;
 
 #elif defined(RADIO_LR1121)
-/* 20 LR1121 rates + upstream ExpressLRS 4.2's four LR2021 2.4 GHz FLRC rates,
- * appended (indices 20..23) so the existing indices keep their meaning. */
-#define RATE_MAX 24
+/* 20 LR1121 rates + upstream ExpressLRS 4.2's four LR2021 2.4 GHz FLRC rates
+ * (indices 20..23) + this firmware's two sub-GHz FLRC rates (24, 25),
+ * appended so the existing indices keep their meaning. */
+#define RATE_MAX 26
 #define RATE_BINDING RATE_LORA_900_50HZ
 #define RATE_DUALBAND_BINDING RATE_LORA_2G4_50HZ
 

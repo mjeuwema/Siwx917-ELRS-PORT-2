@@ -5039,7 +5039,7 @@ static void SetRFLinkRate(uint8_t index, bool bindMode) {
     DBGLN("Crossband active: idx=%u radio1=%u radio2=%u", index,
           (unsigned int)initFreq, (unsigned int)radio2InitFreq);
 #endif
-  } else if (ModParams->radio_type == RADIO_TYPE_LR2021_FLRC_2G4) {
+  } else if (isLr2021FlrcRadioType(ModParams->radio_type)) {
     // As upstream ExpressLRS (LR2021 and SX1280): sync word from the UID
     // seed, 24-bit radio CRC seeded with OtaCrcInitializer; no invertIQ.
     // Rows hold bw = bitrate_bw, sf = pulse shape, cr = coding rate.
@@ -5505,7 +5505,7 @@ static uint32_t ICACHE_RAM_ATTR Lr2021EstimateTxAirtimeUs() {
     return 0;
   }
 
-  if (params->radio_type == RADIO_TYPE_LR2021_FLRC_2G4) {
+  if (isLr2021FlrcRadioType(params->radio_type)) {
     // LR20xx DS 18.3: AGC preamble + 21-bit preamble + 32-bit sync word
     // uncoded; payload + 24-bit CRC + 6-bit tail coded (1/2 -> x2).
     static const uint16_t kFlrcKbps[8] = {2600, 2080, 1300, 1040,
@@ -7833,6 +7833,18 @@ const char *elrs_get_rate_name(void) {
     return "2.4G 250Hz";
   case RATE_LORA_2G4_500HZ:
     return "2.4G 500Hz";
+  case RATE_FLRC_2G4_1000HZ:
+    return "2.4G FLRC 1000Hz";
+  case RATE_FLRC_2G4_500HZ:
+    return "2.4G FLRC 500Hz";
+  case RATE_FLRC_2G4_500HZ_DVDA:
+    return "2.4G FLRC D500";
+  case RATE_FLRC_2G4_250HZ_DVDA:
+    return "2.4G FLRC D250";
+  case RATE_FLRC_900_500HZ:
+    return "900M FLRC 500Hz";
+  case RATE_FLRC_900_333HZ_8CH:
+    return "900M FLRC 333Hz Full";
   default:
     return "Custom";
   }
