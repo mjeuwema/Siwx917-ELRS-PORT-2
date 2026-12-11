@@ -5,6 +5,7 @@
 #include "LR1121_hal.h"
 #include "lr20xx_pram_lr2021.h"
 #include "lr20xx_tcxo_startup.h"
+#include "lr20xx_pa_table.h"
 #include "common.h"
 #include "OTA.h"
 #include "logging.h"
@@ -1610,8 +1611,14 @@ void ICACHE_RAM_ATTR LR1121Driver::CommitOutputPower() {
 
 void ICACHE_RAM_ATTR LR1121Driver::WriteOutputPower(
     uint8_t power, bool isSubGHz, SX12XX_Radio_Number_t radioNumber) {
-  const int8_t halfDbPower = (int8_t)((int8_t)power * 2);
-  uint8_t Txbuf[2] = {(uint8_t)halfDbPower, LR20XX_RAMP_48_US};
+  // Semtech's reference tables pair each output power with its own PA duty
+  // cycle / slices (LR20xx DS 7.4.1, Tables 7-19 and 7-21), so the PA config
+  // is rewritten with the power. Only runs when the power changes.
+  const Lr20xxPaSetting pa = lr20xxPaSetting(isSubGHz, (int8_t)power);
+  uint8_t Pabuf[3] = {pa.paConfig[0], pa.paConfig[1], pa.paConfig[2]};
+  hal.WriteCommand(LR20XX_RADIO_SET_PA_CONFIG, Pabuf, sizeof(Pabuf),
+                   radioNumber);
+  uint8_t Txbuf[2] = {(uint8_t)pa.txPowerHalfDb, LR20XX_RAMP_48_US};
 
   hal.WriteCommand(LR20XX_RADIO_SET_TX_PARAMS, Txbuf, sizeof(Txbuf),
                    radioNumber);
@@ -1619,17 +1626,11 @@ void ICACHE_RAM_ATTR LR1121Driver::WriteOutputPower(
 
 void ICACHE_RAM_ATTR
 LR1121Driver::SetPaConfig(bool isSubGHz, SX12XX_Radio_Number_t radioNumber) {
-  uint8_t Pabuf[3] = {0};
-
-  if (isSubGHz) {
-    Pabuf[0] = 0x00; // LF PA, full single-ended mode.
-    Pabuf[1] = 0x66; // 915 MHz reference-design +20 dBm duty/slices.
-    Pabuf[2] = 0x10; // HF PA unused default.
-  } else {
-    Pabuf[0] = 0x80; // HF PA.
-    Pabuf[1] = 0x67; // LF PA unused: duty 6, slices 7 (DS Rev 2.2 7.4.1)
-    Pabuf[2] = 0x10; // 2445 MHz reference-design +12 dBm setting.
-  }
+  // PA settings for the band's current power (lr20xx_pa_table.h); Config()
+  // then forces WriteOutputPower(), which rewrites them with the power.
+  const Lr20xxPaSetting pa = lr20xxPaSetting(
+      isSubGHz, (int8_t)(isSubGHz ? pwrCurrentLF : pwrCurrentHF));
+  uint8_t Pabuf[3] = {pa.paConfig[0], pa.paConfig[1], pa.paConfig[2]};
 
   hal.WriteCommand(LR20XX_RADIO_SET_PA_CONFIG, Pabuf, sizeof(Pabuf),
                    radioNumber);
@@ -2367,6 +2368,10 @@ LR1121Driver::RXnbISR(SX12XX_Radio_Number_t radioNumber) {
   rx_buf[0] = (uint8_t)(LR20XX_CMD_READ_RADIO_RX_FIFO >> 8);
   rx_buf[1] = (uint8_t)(LR20XX_CMD_READ_RADIO_RX_FIFO & 0xFF);
   hal.ReadCommand(rx_buf, rxReadLength, radioNumber);
+  // The RX FIFO keeps every received packet, bad CRC included, until it is
+  // read or cleared (LR20xx DS 5.3.1). Clear it after each read so a packet
+  // that was never read cannot shift the next one (as upstream ExpressLRS).
+  hal.WriteCommand(LR20XX_SYSTEM_CLEAR_RX_FIFO, radioNumber);
   if (rxFifoStageActive) {
     // RX_DONE finalizes the packet. Reading now drops FIFO below the staged
     // threshold; clear its diagnostic latch for the following packet.
@@ -2640,6 +2645,7 @@ void ICACHE_RAM_ATTR LR1121Driver::CheckForSecondPacket() {
       rx2_buf[0] = (uint8_t)(LR20XX_CMD_READ_RADIO_RX_FIFO >> 8);
       rx2_buf[1] = (uint8_t)(LR20XX_CMD_READ_RADIO_RX_FIFO & 0xFF);
       hal.ReadCommand(rx2_buf, rx2ReadLength, radio[secondRadioIdx]);
+      hal.WriteCommand(LR20XX_SYSTEM_CLEAR_RX_FIFO, radio[secondRadioIdx]);
       if (((uint16_t)fifoPayloadOffset + PayloadLength) > rx2ReadLength) {
         fifoPayloadOffset = LR2021_RX_FIFO_COMMAND_PHASE_BYTES;
       }
