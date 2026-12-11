@@ -610,3 +610,39 @@ compile flags of the radio driver carry `ELRS_LR2021_TCXO_VTUNE=6`. Host test
 `tests/lr20xx_tcxo/run.cmd` (moved from `tests/lr20xx_tcxo_startup_test.cpp` on the RX branch)
 covers the 3.0 V start-up on both radios and rejects tune values above 7.
 Not run on hardware.
+
+## LR2021 driver: Semtech PA table, RX FIFO clear (2026-12-11)
+
+From a comparison with upstream ExpressLRS's own LR2021 driver
+(`src/lib/LR2021Driver`, merged in PR #3697 for 4.2; read-only copy of master
+`75055ed` in `TEST/upstream_elrs_lr2021_ref`). Our driver already matched it
+on the PRAM patch (identical), power units (0.5 dB steps), RX path, SF6
+register, sync word, FS fallback and reset wait, and is ahead on the Gemini
+TX_DONE gate and the checked TCXO start-up. Two of upstream's practices were
+missing and are now in `src/elrs_cpp_lr2021/lib/LR1121Driver/LR1121.cpp`:
+
+- **PA settings per power level.** The sub-GHz PA used one duty cycle / slices
+  setting (6/6) at every power, a pair that is not in Semtech's table, so +22
+  dBm was probably a little short; the 2.4 GHz PA always used HF duty 16. The
+  power is now set from Semtech's reference-design tables (LR20xx DS Rev. 2.2,
+  Table 7-19 LF 915 MHz, +10..+22 dBm; Table 7-21 HF 2445 MHz, 0..+12 dBm):
+  each whole-dB request gets the table's SetTxParams value and PA duty /
+  slices, written together (`lr20xx_pa_table.h`). Above the table the top row
+  is used; below it the bottom row's PA settings are kept and the power lowered
+  (an estimate; Semtech lists no values there). The tables are for Semtech's
+  matching, which the module and QFN boards copy; the Wio modules' matching is
+  Seeed's and may differ.
+- **RX FIFO cleared after every packet read** (both radios). The LR20xx keeps
+  every received packet in the RX FIFO, bad CRC included, until it is read or
+  cleared (DS 5.3.1); before, it was cleared only on a rate change, so one
+  packet that was never read would leave every later read one packet behind.
+  Upstream clears it after each read.
+
+Not taken over (noted for later): upstream starts both Gemini radios with one
+SPI transfer (both chip selects low; both radios drive MISO during it), its
+four 2.4 GHz FLRC rates, and a per-board choice of DC-DC or LDO regulator
+(ours always uses DC-DC; worth an option if the Wio modules fail calibration).
+
+Host test: `tests/lr20xx_pa/run.cmd` checks every whole-dB row against the
+datasheet tables, the clamps, and that the HF duty stays in 16..31. All
+presets build. Not run on hardware.
