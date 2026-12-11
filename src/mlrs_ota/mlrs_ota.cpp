@@ -158,16 +158,24 @@ static const mlrs_rate_cfg_t kRates[MLRS_BAND_COUNT][MLRS_RATE_COUNT] = {
          LR11XX_RADIO_LORA_CR_4_5, 12, MLRS_MODEM_LORA, 25, -112, "31Hz"},
         {53000, LR11XX_RADIO_LORA_BW_500, LR11XX_RADIO_LORA_SF6,
          LR11XX_RADIO_LORA_CR_4_5, 12, MLRS_MODEM_LORA, 25, -117, "19Hz"},
-        /* ELRS Config FSK: bw*10k=bitrate, sf=GFSK BW, cr*1k=fdev. */
-        {20000, 10, LR11XX_RADIO_GFSK_BW_312000, 50, 16, MLRS_MODEM_FSK, 25,
-         -105, "FSK50"},
 #if MLRS_HAVE_FLRC
-        /* LR2021 sub-GHz FLRC: 260 kbps (307 kHz, inside the 500 kHz FCC
-         * hopping limit), CR 3/4: -111 dBm (DS Table 3-12), 99 bytes in about
-         * 4.4 ms on air. 50 Hz like FSK50, with LoRa SF5's range. */
+        /* LR2021 sub-GHz FLRC in place of FSK50: 260 kbps (307 kHz), CR 3/4:
+         * -111 dBm (DS Table 3-12), 99 bytes in about 4.4 ms on air. 50 Hz
+         * like FSK50 (-105 dBm), with LoRa SF5's range. */
         {20000, LR20XX_FLRC_BR_260_BW_307, LR20XX_FLRC_PULSE_BT_0_5,
          LR20XX_FLRC_CR_3_4, LR20XX_FLRC_AGC_PREAMBLE_32_BITS, MLRS_MODEM_FLRC,
          25, -111, "FLRC50"},
+        /* 650 kbps (740 kHz), CR 3/4: -107 dBm (DS Table 3-12), 99 bytes in
+         * about 1.8 ms on air; 9 ms slots as 2.4 GHz FLRC111. Wider than the
+         * 600 kHz channel spacing (neighbouring channels overlap; one link
+         * uses one at a time). US rules: see docs, "wide sub-GHz FLRC". */
+        {9000, LR20XX_FLRC_BR_650_BW_740, LR20XX_FLRC_PULSE_BT_0_5,
+         LR20XX_FLRC_CR_3_4, LR20XX_FLRC_AGC_PREAMBLE_32_BITS, MLRS_MODEM_FLRC,
+         25, -107, "FLRC111"},
+#else
+        /* ELRS Config FSK: bw*10k=bitrate, sf=GFSK BW, cr*1k=fdev. */
+        {20000, 10, LR11XX_RADIO_GFSK_BW_312000, 50, 16, MLRS_MODEM_FSK, 25,
+         -105, "FSK50"},
 #endif
     },
     {

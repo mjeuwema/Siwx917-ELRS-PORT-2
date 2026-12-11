@@ -36,14 +36,16 @@ extern "C" {
 #define MLRS_RATE_31HZ 0
 #define MLRS_RATE_19HZ 1
 #define MLRS_RATE_FSK50 2
-/* FLRC needs the LR2021 (the LR1121 has no FLRC modem). Rate 3 is FLRC on
- * both bands: "FLRC50" (260 kbps, sub-GHz) and "FLRC111" (650 kbps, 2.4 GHz).
- * The rate index travels in a 2-bit frame field, so 4 rates is the most. */
+/* FLRC needs the LR2021 (the LR1121 has no FLRC modem). The rate index
+ * travels in a 2-bit frame field, so 4 rates per band is the most. On 915 MHz
+ * LR2021 builds replace FSK50 (rate 2) with FLRC50, which has the same 50 Hz
+ * frame rate and 6 dB more sensitivity, and rate 3 is FLRC111 (650 kbps).
+ * On 2.4 GHz rate 3 is FLRC111. */
 #if defined(SIW917_ELRS_RADIO_LR2021) && SIW917_ELRS_RADIO_LR2021
 #define MLRS_HAVE_FLRC 1
 #define MLRS_RATE_FLRC 3
 #define MLRS_RATE_COUNT 4
-#define MLRS_OTA_RATE_OPTIONS_915 "31Hz;19Hz;FSK50;FLRC50"
+#define MLRS_OTA_RATE_OPTIONS_915 "31Hz;19Hz;FLRC50;FLRC111"
 #define MLRS_OTA_RATE_OPTIONS_24 "50Hz;31Hz;19Hz;FLRC111"
 #else
 #define MLRS_HAVE_FLRC 0

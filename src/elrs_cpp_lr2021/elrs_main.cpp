@@ -7845,6 +7845,8 @@ const char *elrs_get_rate_name(void) {
     return "900M FLRC 500Hz";
   case RATE_FLRC_900_333HZ_8CH:
     return "900M FLRC 333Hz Full";
+  case RATE_FLRC_900_1000HZ:
+    return "900M FLRC 1000Hz";
   default:
     return "Custom";
   }

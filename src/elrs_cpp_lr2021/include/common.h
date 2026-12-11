@@ -119,6 +119,7 @@ typedef enum : uint8_t
     // of this firmware must agree on them.
     RATE_FLRC_900_500HZ = 200,
     RATE_FLRC_900_333HZ_8CH,
+    RATE_FLRC_900_1000HZ, // 650 kbps, 740 kHz wide
 } expresslrs_RFrates_e;
 
 enum {
@@ -310,9 +311,9 @@ extern SX127xDriver Radio;
 
 #elif defined(RADIO_LR1121)
 /* 20 LR1121 rates + upstream ExpressLRS 4.2's four LR2021 2.4 GHz FLRC rates
- * (indices 20..23) + this firmware's two sub-GHz FLRC rates (24, 25),
+ * (indices 20..23) + this firmware's three sub-GHz FLRC rates (24..26),
  * appended so the existing indices keep their meaning. */
-#define RATE_MAX 26
+#define RATE_MAX 27
 #define RATE_BINDING RATE_LORA_900_50HZ
 #define RATE_DUALBAND_BINDING RATE_LORA_2G4_50HZ
 
