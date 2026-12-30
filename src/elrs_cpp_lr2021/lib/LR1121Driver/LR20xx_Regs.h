@@ -233,6 +233,7 @@ typedef enum {
 #define LR20XX_DIO_SLEEP_PULL_UP 0x02
 #define LR20XX_DIO_SLEEP_PULL_AUTO 0x03
 
+#define LR20XX_LORA_BW_1000 0x07U
 #define LR20XX_LORA_MOD_PARAMS(sf, bw)                                         \
   (uint8_t)((((sf) & 0x0FU) << 4) | ((bw) & 0x0FU))
 #define LR20XX_LORA_MOD_CR_LDRO(cr, ldro)                                      \

@@ -22,7 +22,7 @@
 #define MAV_CK_LEN 2
 #define MAV_SIG_LEN 13
 #define MAV_INCOMPAT_SIGNED 0x01
-#define X_FIFO_LEN 512
+#define X_FIFO_LEN 2048
 #define X_FRAME_MAX 287
 #define X_PAYLOAD_MAX 255
 
@@ -46,6 +46,8 @@ static Fifo g_mav_fifo;
 static bool g_compress;
 static uint32_t g_link_out_bytes;
 static uint8_t g_radio_seq;
+static uint32_t g_air_drops, g_host_drops;
+static uint16_t g_air_peak, g_host_peak;
 
 #define MAV_SYSID_RADIO 51
 #define MAV_COMPID_TELEMETRY_RADIO 68
@@ -509,7 +511,9 @@ static void mav_parse_byte(uint8_t c) {
   uint8_t xbuf[X_FRAME_MAX];
   uint16_t xn = encode_x(xbuf, &msg);
   if (xn > 0 && xn <= X_FRAME_MAX) {
-    (void)fifo_put_buf(&g_air_fifo, xbuf, xn);
+    if (!fifo_put_buf(&g_air_fifo, xbuf, xn)) ++g_air_drops;
+    const uint16_t used = fifo_count(&g_air_fifo);
+    if (used > g_air_peak) g_air_peak = used;
   }
   mav_parse_reset();
 }
@@ -577,7 +581,9 @@ static void x_emit() {
   }
   uint8_t out[X_FRAME_MAX];
   uint16_t n = mav_frame_from_msg(out, &msg);
-  (void)fifo_put_buf(&g_mav_fifo, out, n);
+  if (!fifo_put_buf(&g_mav_fifo, out, n)) ++g_host_drops;
+  const uint16_t used = fifo_count(&g_mav_fifo);
+  if (used > g_host_peak) g_host_peak = used;
 }
 
 static void x_parse_byte(uint8_t c) {
@@ -702,6 +708,8 @@ void mlrs_mavlinkx_init(void) {
   g_compress = false;
   g_link_out_bytes = 0;
   g_radio_seq = 0;
+  g_air_drops = g_host_drops = 0;
+  g_air_peak = g_host_peak = 0;
 }
 
 void mlrs_mavlinkx_reset(void) { mlrs_mavlinkx_init(); }
@@ -716,9 +724,7 @@ void mlrs_mavlinkx_ingest_mav(const uint8_t *data, uint16_t len) {
   }
   g_link_out_bytes += len;
   for (uint16_t i = 0; i < len; ++i) {
-    if (g_mav_parse.st == MAV_IDLE && fifo_free(&g_air_fifo) < 290) {
-      break;
-    }
+    // Always finish parsing; if full, drop a whole message, never a byte suffix.
     mav_parse_byte(data[i]);
   }
 }
@@ -747,6 +753,12 @@ uint8_t mlrs_mavlinkx_take_mav(uint8_t *dst, uint8_t max) {
 }
 
 uint16_t mlrs_mavlinkx_air_pending(void) { return fifo_count(&g_air_fifo); }
+
+void mlrs_mavlinkx_queue_stats(uint32_t *air_drops, uint32_t *host_drops,
+                               uint16_t *air_peak, uint16_t *host_peak) {
+  *air_drops = g_air_drops; *host_drops = g_host_drops;
+  *air_peak = g_air_peak; *host_peak = g_host_peak;
+}
 
 uint32_t mlrs_mavlinkx_take_link_out_bytes(void) {
   const uint32_t n = g_link_out_bytes;

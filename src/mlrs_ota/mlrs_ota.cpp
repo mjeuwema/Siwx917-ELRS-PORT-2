@@ -2,6 +2,9 @@
 #include "mlrs_key_store.h"
 #include "mlrs_aes_gcm.h"
 #include "mlrs_bind.h"
+#include "mlrs_bind_exchange.h"
+#include "mlrs_protocol_core.h"
+#include "mlrs_safety.h"
 #include "mlrs_mbridge_params.h"
 #include "mlrs_mavlinkx.h"
 
@@ -21,6 +24,7 @@
 #include "device.h"
 #include "hwTimer.h"
 #include "OTA.h"
+#include "options.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -47,6 +51,7 @@ extern expresslrs_mod_settings_s *ExpressLRS_currAirRate_Modparams;
 #endif
 #include "POWERMGNT.h"
 #include "config.h"
+#include "handset.h"
 #include "stubborn_sender.h"
 extern StubbornSender DataUlSender;
 extern CRSFRouter crsfRouter;
@@ -109,7 +114,7 @@ extern uint8_t uplinkLQ;
 #define FRAME_TX_SEAL_LEN (FRAME_TX_RCDATA1_LEN + FRAME_TX_RCDATA2_LEN + FRAME_TX_PAYLOAD_LEN)
 #define FRAME_GCM_TAG_LEN 16
 #define MLRS_CTRL_REFRESH_MS 1000
-#define MLRS_OVERLAY_ID "20260813S"
+#define MLRS_OVERLAY_ID "gemini-unified-v4"
 #define MLRS_MUX_MAGIC 0x5A
 #define MLRS_HOP_WIN 32
 #define MLRS_HOP_MIN_VIS 16
@@ -188,6 +193,9 @@ static const mlrs_rate_cfg_t kRates[MLRS_BAND_COUNT][MLRS_RATE_COUNT] = {
         {9000, LR20XX_FLRC_BR_650_BW_740, LR20XX_FLRC_PULSE_BT_0_5,
          LR20XX_FLRC_CR_3_4, LR20XX_FLRC_AGC_PREAMBLE_32_BITS, MLRS_MODEM_FLRC,
          FHSS_NUM_915_WIDE, -107, "FLRC111"},
+        {32000, LR20XX_LORA_BW_1000, LR11XX_RADIO_LORA_SF5,
+         LR11XX_RADIO_LORA_CR_4_5, 12, MLRS_MODEM_LORA, FHSS_NUM_915_WIDE,
+         -108, "31Hz/1MHz"},
 #else
         /* ELRS Config FSK: bw*10k=bitrate, sf=GFSK BW, cr*1k=fdev. */
         {20000, 10, LR11XX_RADIO_GFSK_BW_312000, 50, 16, MLRS_MODEM_FSK, 25,
@@ -208,6 +216,8 @@ static const mlrs_rate_cfg_t kRates[MLRS_BAND_COUNT][MLRS_RATE_COUNT] = {
         {9000, LR20XX_FLRC_BR_650_BW_740, LR20XX_FLRC_PULSE_BT_0_5,
          LR20XX_FLRC_CR_1_2, LR20XX_FLRC_AGC_PREAMBLE_32_BITS, MLRS_MODEM_FLRC,
          24, -104, "FLRC111"},
+        {20000, LR20XX_LORA_BW_1000, LR11XX_RADIO_LORA_SF5,
+         LR11XX_RADIO_LORA_CR_LI_4_5, 12, MLRS_MODEM_LORA, 24, -104, "50Hz/1MHz"},
 #endif
     },
 };
@@ -427,6 +437,20 @@ static uint8_t g_last_rx_spare = 0xFF;
 static uint8_t g_seq = 0;
 #endif
 static uint8_t g_lq = 0;
+static mlrs_lq_window g_lq_window = {};
+static bool g_peer_ready = false;
+static bool g_have_rc = false;
+static uint32_t g_last_rc_ms = 0, g_hello_ms = 0;
+static mlrs_bind_exchange g_bind_exchange = {};
+static mlrs_bind_journal_t g_bind_record = {};
+static bool g_bind_staged = false;
+static bool g_bind_journal_written = false;
+static bool g_bind_candidate = false;
+static bool g_bind_tx_journal_pending = false;
+static bool g_bind_tx_peer_confirmed = false;
+static uint32_t g_bind_storage_retry_ms = 0;
+static bool g_hello_reply_pending = false;
+static uint8_t g_probe_cursor = 0;
 static volatile uint8_t g_valid_window = 0;
 static volatile uint32_t g_last_rx_ms = 0;
 static uint32_t g_last_hb_ms = 0;
@@ -440,6 +464,8 @@ static uint32_t g_rx_junk = 0;
 static uint8_t g_last_rx_fail = 0;
 #if MLRS_OTA_IS_TX
 static volatile uint8_t g_tx_send_pending = 0;
+static volatile uint32_t g_tx_deadline_us = 0, g_tx_slot_no = 0;
+static uint32_t g_tx_slot_serviced = 0;
 static volatile uint8_t g_downlink_pending = 0;
 #else
 static volatile uint8_t g_uplink_pending = 0;
@@ -523,6 +549,7 @@ static uint32_t g_tx_tuned_freq = 0;
 static uint32_t g_tock_us_last = 0;
 static uint32_t g_tock_us_max = 0;
 static volatile uint8_t g_tx_air = 0;
+static uint32_t g_tx_air_started_us = 0;
 static uint8_t g_dl_miss_run = 0;
 static uint8_t g_ul_hm_sent_gen = 0xFF;
 static uint32_t g_ul_hm_sent_mask = 0;
@@ -763,6 +790,9 @@ static bool persist_gcm_counters() {
   if (mark > MLRS_GCM_CTR_MAX) {
     mark = MLRS_GCM_CTR_MAX;
   }
+  const uint64_t stored = get_ctr48(cfg, ELRS_RESERVED_MLRS_GCM_SEND_OFFSET,
+                                   ELRS_RESERVED_MLRS_GCM_SEND_HI_OFFSET);
+  if (mark < stored) mark = stored;
   put_ctr48(cfg, ELRS_RESERVED_MLRS_GCM_SEND_OFFSET,
             ELRS_RESERVED_MLRS_GCM_SEND_HI_OFFSET, mark);
   put_ctr48(cfg, ELRS_RESERVED_MLRS_GCM_RECV_OFFSET,
@@ -787,9 +817,7 @@ static void load_gcm_counters() {
   /* The stored mark is above every counter used so far. Nothing above it is
    * reserved until persist_gcm_counters() succeeds. */
   g_send_counter = send + MLRS_GCM_CTR_BOOT_GAP;
-  if (g_send_counter == 0 || g_send_counter > MLRS_GCM_CTR_MAX) {
-    g_send_counter = (send >= MLRS_GCM_CTR_MAX) ? MLRS_GCM_CTR_MAX : 1;
-  }
+  if (g_send_counter > MLRS_GCM_CTR_MAX) g_send_counter = MLRS_GCM_CTR_MAX;
   g_ctr_exhausted = (g_send_counter >= MLRS_GCM_CTR_MAX) ? 1 : 0;
   g_send_limit = send;
   g_recv_highest = recv;
@@ -798,7 +826,7 @@ static void load_gcm_counters() {
 /* True while every counter handed out is inside the durable reservation. */
 static bool mlrs_send_counter_reserved() {
   return g_key_unreadable == 0 && g_ctr_exhausted == 0 &&
-         g_send_counter <= g_send_limit;
+         g_send_counter < g_send_limit;
 }
 
 /* Low 32 bits on the wire; estimate bits 32..47 from the highest accepted
@@ -850,8 +878,9 @@ static uint64_t next_send_counter() {
     /* 2^48 frames: never reached in practice. Hold transmission rather than
      * reuse an IV; a rebind (new key) starts a fresh counter space. */
     g_ctr_exhausted = 1;
-    return MLRS_GCM_CTR_MAX;
+    return 0;
   }
+  if (!mlrs_send_counter_reserved()) return 0;
   return g_send_counter++;
 }
 
@@ -982,13 +1011,54 @@ extern "C" int mlrs_ota_remove_key(void) {
 static void derive_crypto_from_uid() {
   g_gcm_ready = mlrs_gcm_selftest() ? 1 : 0;
   load_or_make_secret();
-  g_key_unreadable =
-      (!g_secret_ok &&
-       mlrs_key_store_protection() == MLRS_KEY_STORE_LOCKED_UNREADABLE)
-          ? 1
-          : 0;
+  g_key_unreadable = !g_secret_ok;
   uint8_t zeros[MLRS_GCM_SECRET_LEN] = {};
   mlrs_gcm_derive(UID, g_secret_ok ? g_secret : zeros, &g_gcm_up, &g_gcm_dn);
+}
+
+static bool bind_has_provisioned_key() {
+  uint8_t source = MLRS_KEY_SOURCE_NONE;
+  return g_secret_ok && elrs_config_get_mlrs_key_source(&source) == 0 &&
+         source == MLRS_KEY_SOURCE_PROVISIONED;
+}
+
+static void snapshot_bind_credentials() {
+  g_bind_journal_written = false;
+  g_bind_storage_retry_ms = millis();
+  g_bind_record = {};
+  g_bind_record.magic = 0x4D425234U;
+  g_bind_record.band = g_band;
+  g_bind_record.rate = g_rate;
+  memcpy(g_bind_record.previous_uid, UID, 6);
+  (void)elrs_config_get_bind_phrase(g_bind_record.previous_phrase,
+                                  sizeof(g_bind_record.previous_phrase));
+}
+
+static void receive_bind_change(const uint8_t *p, uint8_t n) {
+  if (!bind_has_provisioned_key() || n != 10) return;
+#if !MLRS_OTA_IS_TX
+  const elrs_config_t *cfg = elrs_config_get();
+  if (cfg && cfg->bind_storage == ELRS_BIND_STORAGE_ADMINISTERED) return;
+#endif
+  if (g_bind_exchange.phase == MLRS_BIND_IDLE) {
+    snapshot_bind_credentials();
+#if MLRS_OTA_IS_TX
+    if (p[1] == MLRS_BIND_READY) {
+      char phrase[7] = {};
+      memcpy(phrase, p + 2, 6);
+      mlrs_bind_begin(&g_bind_exchange, phrase, millis());
+    }
+#endif
+  }
+  const uint8_t phase = g_bind_exchange.phase;
+  if (mlrs_bind_receive(&g_bind_exchange, MLRS_OTA_IS_TX != 0, p, n, millis())) {
+#if !MLRS_OTA_IS_TX
+    if (phase != g_bind_exchange.phase) {
+      g_tlm_ready = 0;
+      g_rx_sent_valid = 0;
+    }
+#endif
+  }
 }
 
 #if MLRS_OTA_IS_TX
@@ -1232,8 +1302,8 @@ static uint8_t sanitize_rate(uint8_t rate) {
 }
 
 static void mavlinkx_sync_compression() {
-  /* Stock mLRS enables X4 payload compression only in 19 Hz mode. */
-  mlrs_mavlinkx_set_compression(sanitize_rate(g_rate) == MLRS_RATE_19HZ);
+  // X4 is used only when the compressed payload is smaller.
+  mlrs_mavlinkx_set_compression(true);
 }
 
 static uint8_t mavlinkx_fill_mux(uint8_t *payload, uint8_t payload_len,
@@ -1303,10 +1373,10 @@ static uint8_t dl_plen() {
  * in_fs: the radio is known to be in FS (straight after TX_DONE); otherwise
  * it is put there first, since packet parameters are not accepted in RX. */
 static uint8_t g_radio_len = FRAME_TX_RX_LEN;
-static void mlrs_radio_len(bool transmit, bool in_fs) {
+static bool mlrs_radio_len(bool transmit, bool in_fs) {
 #if MLRS_HAVE_FLRC
   if (dl_plen() == FRAME_RX_PAYLOAD_LEN) {
-    return;
+    return true;
   }
 #if MLRS_OTA_IS_TX
   const uint8_t want = transmit ? (uint8_t)FRAME_TX_RX_LEN : rx_frame_len();
@@ -1314,17 +1384,20 @@ static void mlrs_radio_len(bool transmit, bool in_fs) {
   const uint8_t want = transmit ? rx_frame_len() : (uint8_t)FRAME_TX_RX_LEN;
 #endif
   if (want == g_radio_len) {
-    return;
+    return true;
   }
   if (!in_fs) {
     Radio.SetTxIdleMode();
   }
   if (Radio.SetFlrcPayloadLength(want, SX12XX_Radio_All)) {
     g_radio_len = want;
+    return true;
   }
+  return false;
 #else
   (void)transmit;
   (void)in_fs;
+  return true;
 #endif
 }
 
@@ -1516,7 +1589,7 @@ static bool announcing() {
 #endif
 
 static void calib_image_for_freq(uint32_t freq) {
-#if defined(SIW917_ELRS_LR2021_PORT) && SIW917_ELRS_LR2021_PORT
+#if MLRS_HAVE_FLRC
   // LR20xx has no CalibImage; the LR1121 helper would send an LR11xx opcode.
   // Radio.Config() has already run LR20xx CalibFE for this band.
   (void)freq;
@@ -1535,6 +1608,7 @@ static void calib_image_for_freq(uint32_t freq) {
 }
 
 static void hop_reset_adapt() {
+  g_probe_cursor = 0;
   g_hop_mask = 0;
   g_hop_live = 0;
   g_hop_gen = 0;
@@ -1556,8 +1630,9 @@ static void hop_reset_adapt() {
 static bool mlrs_wide_915() {
 #if MLRS_HAVE_FLRC
   const mlrs_rate_cfg_t *rate = current_rate_cfg();
-  return g_band != MLRS_BAND_24 && rate->modem == MLRS_MODEM_FLRC &&
-         rate->bw == LR20XX_FLRC_BR_650_BW_740;
+  return g_band != MLRS_BAND_24 &&
+         ((rate->modem == MLRS_MODEM_FLRC && rate->bw == LR20XX_FLRC_BR_650_BW_740) ||
+          (rate->modem == MLRS_MODEM_LORA && rate->bw == LR20XX_LORA_BW_1000));
 #else
   return false;
 #endif
@@ -1580,7 +1655,8 @@ static void fhss_generate() {
   uint32_t seed = g_fhss_seed;
   bool used[FHSS_LIST_24_LEN] = {};
   uint8_t k = 0;
-  while (k < g_fhss_count) {
+  // Bound the search even if a pathological seed leaves no nonadjacent choice.
+  for (uint32_t attempts = 0; k < g_fhss_count && attempts < 4096; ++attempts) {
     uint8_t remaining = (uint8_t)(list_len - k);
     if (remaining == 0) {
       break;
@@ -1697,14 +1773,7 @@ static bool hop_is_skipped(uint8_t i) {
 }
 
 static uint8_t hop_probe_pick() {
-  /* Same skipped hop on both ends. send_counter vs recv_highest
-   * picked different probes and desynced as soon as any bit was set. */
-  for (uint8_t i = 1; i < g_fhss_count; ++i) {
-    if (hop_is_skipped(i)) {
-      return i;
-    }
-  }
-  return 0xFF;
+  return mlrs_next_probe(g_hop_live, g_fhss_count, &g_probe_cursor);
 }
 
 static void hopmask_apply(uint8_t gen, uint32_t mask) {
@@ -1793,6 +1862,7 @@ static void fhss_hop() {
 static void fhss_set_index(uint8_t index) {
   if (index < g_fhss_count) {
     g_fhss_i = index;
+    if (hop_is_skipped(index)) g_probe_cursor = index;
   }
 }
 
@@ -1874,6 +1944,7 @@ static void derive_sync_from_uid() {
   uint32_t bind_dword = ((uint32_t)UID[0]) | ((uint32_t)UID[1] << 8) |
                         ((uint32_t)UID[2] << 16) | ((uint32_t)UID[3] << 24);
   g_sync_word = crc_calculate((const uint8_t *)&bind_dword, 4);
+  g_sync_word ^= (uint16_t)(0xA300U | MLRS_PROTOCOL_VERSION);
   g_fhss_seed = g_sync_word;
 }
 
@@ -1947,6 +2018,9 @@ static uint8_t remap_rate_for_band(uint8_t from_band, uint8_t to_band,
   rate = sanitize_rate(rate);
   from_band = sanitize_band(from_band);
   to_band = sanitize_band(to_band);
+#if MLRS_HAVE_FLRC
+  if (rate == MLRS_RATE_1MHZ || rate == MLRS_RATE_FLRC) return rate;
+#endif
   if (from_band == to_band) {
     return rate;
   }
@@ -1978,14 +2052,16 @@ static void pack_tx_frame(tTxFrame *frame, const uint16_t rc[16],
   }
   frame->sync_word = g_sync_word;
   const uint64_t send_ctr = next_send_counter();
+  if (send_ctr == 0) return;
   frame->pkt_counter = (uint32_t)send_ctr;
   frame->status.seq_no = seq & 0x7;
   frame->status.ack = ack ? 1 : 0;
   frame->status.frame_type = (g_pending_protocol == ELRS_AIR_PROTOCOL_ELRS)
                                  ? FRAME_TYPE_TX_RX_CMD
                                  : FRAME_TYPE_TX;
-  frame->status.antenna = 0;
-  frame->status.transmit_antenna = 0;
+  frame->status.antenna = handset != nullptr &&
+      mlrs_handset_fresh(micros(), handset->GetRCdataLastRecv()) ? 1 : 0;
+  frame->status.transmit_antenna = (advertised_rate() >> 2) & 1U;
   frame->status.rssi_u7 = rssi_u7_from_i8(mlrs_last_rssi());
   frame->status.fhss_index_band = advertised_band() & 0x1;
   frame->status.fhss_index = fhss_index & 0x3F;
@@ -2096,11 +2172,6 @@ static void unpack_tx_rc(const tTxFrame *frame, uint16_t rc[16]) {
   rc[15] = (frame->rc2.ch15 > 1) ? 2047 : ((frame->rc2.ch15 < 1) ? 0 : 1024);
 }
 
-/* Sealing encrypts frame->payload in place. A retry must re-seal the
- * plaintext: re-sealing ciphertext made the TX accept and deliver E(P). */
-static uint8_t g_rx_frame_plain[FRAME_RX_PAYLOAD_MAX];
-static uint8_t g_rx_sent_plain[FRAME_RX_PAYLOAD_MAX];
-
 static void pack_rx_frame(tRxFrame *frame, uint8_t seq, uint8_t lq, bool ack,
                           const uint8_t *payload, uint8_t payload_len) {
   memset(frame, 0, sizeof(*frame));
@@ -2109,6 +2180,7 @@ static void pack_rx_frame(tRxFrame *frame, uint8_t seq, uint8_t lq, bool ack,
   }
   frame->sync_word = g_sync_word;
   const uint64_t send_ctr = next_send_counter();
+  if (send_ctr == 0) return;
   frame->pkt_counter = (uint32_t)send_ctr;
   frame->status.seq_no = seq & 0x7;
   frame->status.ack = ack ? 1 : 0;
@@ -2123,9 +2195,6 @@ static void pack_rx_frame(tRxFrame *frame, uint8_t seq, uint8_t lq, bool ack,
     memcpy(frame->payload, payload, payload_len);
   }
   g_last_dl_plen = payload_len;
-  if (frame == &g_rx_frame) {
-    memcpy(g_rx_frame_plain, frame->payload, dl_plen());
-  }
   uint8_t iv[MLRS_GCM_IV_LEN];
   mlrs_gcm_make_iv48(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, send_ctr, iv);
   mlrs_gcm_seal(&g_gcm_dn, iv, (uint8_t *)frame, FRAME_RX_AAD_LEN, frame->payload,
@@ -2136,24 +2205,6 @@ static void pack_rx_frame(tRxFrame *frame, uint8_t seq, uint8_t lq, bool ack,
   rx_set_crc(frame, crc);
 }
 
-static void refresh_rx_frame(tRxFrame *frame, uint8_t lq) {
-  memcpy(frame->payload,
-         (frame == &g_rx_sent) ? g_rx_sent_plain : g_rx_frame_plain,
-         dl_plen());
-  const uint64_t send_ctr = next_send_counter();
-  frame->pkt_counter = (uint32_t)send_ctr;
-  frame->status.rssi_u7 = rssi_u7_from_i8(mlrs_last_rssi());
-  frame->status.LQ_rc = lq;
-  frame->status.LQ_serial = lq;
-  uint8_t iv[MLRS_GCM_IV_LEN];
-  mlrs_gcm_make_iv48(&g_gcm_dn, MLRS_GCM_DIR_DOWNLINK, send_ctr, iv);
-  mlrs_gcm_seal(&g_gcm_dn, iv, (uint8_t *)frame, FRAME_RX_AAD_LEN, frame->payload,
-                dl_plen(), rx_tag(frame), FRAME_GCM_TAG_LEN);
-  uint16_t crc;
-  crc_init(&crc);
-  crc_accumulate_buf(&crc, (uint8_t *)frame, rx_frame_len() - 2);
-  rx_set_crc(frame, crc);
-}
 #endif
 
 #if MLRS_OTA_IS_TX
@@ -2264,6 +2315,23 @@ static void apply_mlrs_rate() {
   }
   hwTimer::stop();
   Radio.SetTxIdleMode();
+  arq_init();
+  g_lq_window = {};
+  g_peer_ready = false;
+  g_have_rc = false;
+  g_hello_ms = 0;
+  g_hello_reply_pending = false;
+#if MLRS_OTA_IS_TX
+  g_tx_send_pending = 0;
+  g_tx_slot_serviced = g_tx_slot_no;
+  g_downlink_pending = 0;
+  g_tx_tuned_freq = 0;
+  g_tx_air = 0;
+#else
+  g_tlm_ready = 0;
+  g_tlm_busy = 0;
+  g_uplink_pending = 0;
+#endif
   delay(5);
   fhss_generate();
   configure_mlrs_radio();
@@ -2286,8 +2354,7 @@ static void apply_mlrs_rate() {
          (unsigned)current_rate_cfg()->interval_us, (unsigned)g_fhss_count,
          tight_slot() ? ", tlm/2" : "");
   mavlinkx_sync_compression();
-  printf("[mLRS] mavlinkx compress=%s\n",
-         sanitize_rate(g_rate) == MLRS_RATE_19HZ ? "on" : "off");
+  printf("[mLRS] mavlinkx X4 opportunistic, all rates\n");
 }
 
 static void restore_elrs_radio() {
@@ -2309,7 +2376,9 @@ static void restore_elrs_radio() {
   if (isLr2021FlrcRadioType(mod->radio_type)) {
     // Same setup as elrs_main SetRFLinkRate (upstream ExpressLRS FLRC).
     Radio.ConfigFlrc(mod->bw, mod->cr, mod->sf, freq,
-                     (uint8_t)(mod->PreambleLen / 4U - 1U), OtaGetUidSeed(),
+                     (uint8_t)(mod->PreambleLen / 4U - 1U),
+                     ((uint32_t)UID[2] << 24) | ((uint32_t)UID[3] << 16) |
+                         ((uint32_t)UID[4] << 8) | (UID[5] ^ (uint8_t)OTA_VERSION_ID),
                      mod->PayloadLength, SX12XX_Radio_All,
                      (int32_t)OtaCrcInitializer);
     Radio.SetFrequencyReg(freq, SX12XX_Radio_All, false, 0);
@@ -2338,6 +2407,9 @@ static void mlrs_declare_lost() {
     return;
   }
   g_connected = 0;
+  g_have_rc = false;
+  g_peer_ready = false;
+  g_lq_window = {};
   hop_reset_adapt();
   setConnectionState(disconnected);
   g_print_disconnected = 1;
@@ -2351,6 +2423,7 @@ static void mlrs_declare_lost() {
 
 static void note_valid_rx() {
   g_last_rx_ms = millis();
+  if (!g_peer_ready) return;
 #if MLRS_OTA_IS_TX
   /* Search/connect accumulates tock-misses; only report mid-link holes. */
   if (g_connected && g_dl_miss_run >= 4) {
@@ -2361,7 +2434,7 @@ static void note_valid_rx() {
   if (g_valid_window < 250) {
     ++g_valid_window;
   }
-  g_lq = (uint8_t)((g_valid_window > 100) ? 100 : g_valid_window);
+  g_lq = g_lq_window.add(true);
   radio_status_note_local();
 #if MLRS_OTA_IS_TX
   siw917_tx_note_mlrs_downlink(
@@ -2401,7 +2474,7 @@ static void note_missed_rx() {
   if (g_valid_window > 0) {
     --g_valid_window;
   }
-  g_lq = (uint8_t)((g_valid_window > 100) ? 100 : g_valid_window);
+  g_lq = g_lq_window.add(false);
 #if MLRS_OTA_IS_TX
   if (g_dyn_miss_pending < 255U) {
     ++g_dyn_miss_pending;
@@ -2419,7 +2492,7 @@ static void fill_rc_from_handset(uint16_t rc[16]) {
 }
 
 static bool mlrs_tx_cmd_pending() {
-  return g_pending_protocol == ELRS_AIR_PROTOCOL_ELRS ||
+  return mlrs_ota_bind_change_pending() || g_pending_protocol == ELRS_AIR_PROTOCOL_ELRS ||
          g_pending_band != 0xFF || g_pending_rate != 0xFF;
 }
 
@@ -2446,7 +2519,8 @@ static uint8_t mlrs_tx_fill_uplink(uint8_t *payload) {
       }
     }
   }
-  for (;;) {
+  for (uint8_t items = 0; items < 2; ++items) {
+    if ((g_tx_sent & 3U) == 3U && mlrs_mavlinkx_air_pending()) break;
     uint8_t tmp[64];
     uint8_t n = g_ul_hold_len;
     if (n != 0) {
@@ -2471,7 +2545,7 @@ static uint8_t mlrs_tx_fill_uplink(uint8_t *payload) {
   }
   {
     uint8_t mav[64];
-    for (;;) {
+    for (uint8_t reads = 0; reads < 2; ++reads) {
       const uint8_t n =
           (uint8_t)siw917_mavlink_wifi_uplink_read_bytes(mav, sizeof(mav));
       if (n == 0) {
@@ -2516,7 +2590,9 @@ static void mlrs_tx_send_frame() {
   fill_rc_from_handset(rc);
   uint8_t payload[FRAME_TX_PAYLOAD_LEN] = {};
   uint8_t payload_len = 0;
-  if (g_pending_protocol == ELRS_AIR_PROTOCOL_ELRS) {
+  if (mlrs_ota_bind_change_pending()) {
+    payload_len = mlrs_bind_packet(&g_bind_exchange, millis(), payload);
+  } else if (g_pending_protocol == ELRS_AIR_PROTOCOL_ELRS) {
     payload[0] = MLRS_SWITCH_CMD;
     payload_len = 1;
     g_ul_prep_valid = 0;
@@ -2531,6 +2607,9 @@ static void mlrs_tx_send_frame() {
     payload[1] = sanitize_rate(g_pending_rate);
     payload_len = 2;
     g_ul_prep_valid = 0;
+  } else if (!g_peer_ready || (uint32_t)(millis() - g_hello_ms) >= 1000U) {
+    payload_len = mlrs_pack_hello(payload);
+    g_hello_ms = millis();
   } else if (g_ul_prep_valid) {
     memcpy(payload, g_ul_prep, g_ul_prep_len);
     payload_len = g_ul_prep_len;
@@ -2538,6 +2617,11 @@ static void mlrs_tx_send_frame() {
     g_ul_prep_len = 0;
   } else {
     payload_len = mlrs_tx_fill_uplink(payload);
+  }
+  if (!mlrs_send_counter_reserved()) {
+    ++g_ctr_tx_blocked;
+    g_fhss_need_hop = true;
+    return;
   }
   pack_tx_frame(&g_tx_frame, rc, g_fhss_i, g_seq++, g_lq,
                 (g_rarq_ack & 1U) != 0U, payload, payload_len);
@@ -2556,8 +2640,21 @@ static void mlrs_tx_send_frame() {
     return;
   }
   g_tx_air = 1;
-  mlrs_radio_len(true, false);
+  g_tx_air_started_us = micros();
+  if (!mlrs_radio_len(true, false)) {
+    g_tx_air = 0;
+    g_fhss_need_hop = true;
+    if (mlrs_radio_len(false, false)) Radio.RXnb();
+    return;
+  }
   Radio.TXnb((uint8_t *)&g_tx_frame, false, nullptr, mlrs_tx_radio());
+#if MLRS_HAVE_FLRC
+  if (!Radio.LastTxStartSuccessful()) {
+    g_tx_air = 0;
+    mlrs_radio_len(false, false);
+    Radio.RXnb();
+  }
+#endif
   ++g_tx_sent;
   g_fhss_need_hop = true;
   if (g_pending_protocol == ELRS_AIR_PROTOCOL_ELRS && !g_logged_switch_cmd) {
@@ -2578,17 +2675,20 @@ static void mlrs_tx_send_frame() {
   }
 }
 
-static void mlrs_tx_tock() { g_tx_send_pending = 1; }
+static void mlrs_tx_tock() {
+  g_tx_deadline_us = micros();
+  ++g_tx_slot_no;
+  g_tx_send_pending = 1;
+}
 
 static void mlrs_tx_done() {
   g_tx_air = 0;
-  mlrs_radio_len(false, true); /* radio ISR, radio in FS after TX */
-  Radio.RXnb();
+  if (mlrs_radio_len(false, true)) Radio.RXnb();
 }
 
 static bool mlrs_tx_rx_done(SX12xxDriverCommon::rx_status) {
-  tRxFrame copy;
-  memcpy(&copy, Radio.RXdataBuffer, sizeof(copy));
+  tRxFrame copy = {};
+  memcpy(&copy, Radio.RXdataBuffer, rx_frame_len());
   const uint8_t fail = check_rx_crc(&copy);
   if (fail != 0 && mlrs_recent_good_copy()) {
     return true; /* other radio's corrupt copy of a frame we already have */
@@ -2617,13 +2717,12 @@ static bool mlrs_tx_rx_done(SX12xxDriverCommon::rx_status) {
    * one seq late — that was 50% arq r at 31 Hz. Do not GCM here. */
   mlrs_note_good_copy(g_rx_frame.pkt_counter);
   Radio.GetLastPacketStats(); /* RSSI/SNR for linkstats and dynamic power */
-  g_last_rx_ms = millis();
-  rarq_received((uint8_t)g_rx_frame.status.seq_no);
   g_downlink_pending = 1;
   return true;
 }
 
 static void mlrs_tx_process_downlink() {
+  const uint64_t previous_counter = g_recv_highest;
   const uint8_t fail = open_rx_gcm(&g_rx_frame);
   if (fail != 0) {
     g_last_rx_fail = fail;
@@ -2633,7 +2732,24 @@ static void mlrs_tx_process_downlink() {
     return;
   }
   ++g_rx_ok;
+  const bool new_counter = g_recv_highest > previous_counter;
+  rarq_received((uint8_t)g_rx_frame.status.seq_no);
+  if (!new_counter) return; // ACK an ARQ retry; do not refresh liveness or deliver again.
+  if (rx_get_plen(&g_rx_frame) == MLRS_HELLO_LEN &&
+      g_rx_frame.payload[0] == MLRS_AIR_HELLO) {
+    g_peer_ready = mlrs_check_hello(g_rx_frame.payload, MLRS_HELLO_LEN);
+    if (g_peer_ready && g_bind_tx_journal_pending && !mlrs_ota_bind_change_pending())
+      g_bind_tx_peer_confirmed = true;
+    note_valid_rx();
+    return;
+  }
+  if (rx_get_plen(&g_rx_frame) == 10 && g_rx_frame.payload[0] == MLRS_AIR_BIND_CHANGE) {
+    receive_bind_change(g_rx_frame.payload, 10);
+    note_valid_rx();
+    return;
+  }
   note_valid_rx();
+  if (!g_peer_ready || mlrs_ota_bind_change_pending()) return;
   if (g_rarq_lost) {
     mlrs_mavlinkx_air_lost();
   }
@@ -2722,8 +2838,9 @@ static void mlrs_rx_hop_listen() {
   if (g_fhss_follow) {
     fhss_hop();
   }
-  mlrs_radio_len(false, false);
-  Radio.SetFrequencyReg(fhss_curr(), SX12XX_Radio_All, true, 0);
+  if (mlrs_radio_len(false, false))
+    Radio.SetFrequencyReg(fhss_curr(), SX12XX_Radio_All, true, 0);
+  else g_fhss_arm_rx = 1;
 }
 
 static uint8_t mlrs_rx_pack_state(uint8_t *dst, uint8_t max) {
@@ -2803,12 +2920,27 @@ static bool mavlinkx_try_mux_item(uint8_t *payload, uint8_t *payload_len,
 static void mlrs_rx_prepare_tlm() {
   /* May run while g_tlm_busy: TXnb copies the buffer onto the chip
    * before returning, so g_rx_frame is free for the next seq. */
-  if (g_tlm_ready) {
+  if (g_tlm_ready || !mlrs_send_counter_reserved()) {
     return;
   }
   const uint8_t seq = tarq_next_seq();
   uint8_t payload[FRAME_RX_PAYLOAD_MAX] = {};
   uint8_t payload_len = 0;
+  if (mlrs_ota_bind_change_pending() || g_hello_reply_pending || !g_peer_ready ||
+      (uint32_t)(millis() - g_hello_ms) >= 1000U) {
+    if (mlrs_ota_bind_change_pending()) {
+      // DONE is acknowledged only after durable storage succeeds.
+      if (g_bind_exchange.phase == MLRS_BIND_DONE && !g_bind_staged) return;
+      payload_len = mlrs_bind_packet(&g_bind_exchange, millis(), payload);
+    } else {
+      payload_len = mlrs_pack_hello(payload);
+      g_hello_ms = millis();
+      g_hello_reply_pending = false;
+    }
+    pack_rx_frame(&g_rx_frame, seq, g_lq, false, payload, payload_len);
+    g_rx_frame_valid = g_tlm_ready = 1;
+    return;
+  }
   hop_rebuild_mask();
   const uint32_t now = millis();
   {
@@ -2864,7 +2996,7 @@ static void mlrs_rx_prepare_tlm() {
       return;
     }
   }
-  for (;;) {
+  for (uint8_t reads = 0; reads < 3; ++reads) {
     uint8_t tmp[64];
     const uint8_t n = mlrs_elrs_rx_take_downlink(tmp, sizeof(tmp));
     if (n == 0) {
@@ -2878,7 +3010,7 @@ static void mlrs_rx_prepare_tlm() {
       break;
     }
   }
-  for (;;) {
+  for (uint8_t reads = 0; reads < 3; ++reads) {
     uint8_t tmp[64];
     const uint8_t n = mlrs_elrs_rx_take_serial(tmp, sizeof(tmp));
     if (n == 0) {
@@ -2947,8 +3079,20 @@ static void mlrs_rx_air_tx(tRxFrame *frame) {
   }
   g_tlm_busy = 1;
   g_tlm_busy_ms = millis();
-  mlrs_radio_len(true, false);
+  if (!mlrs_radio_len(true, false)) {
+    g_tlm_busy = 0;
+    g_tlm_busy_ms = 0;
+    mlrs_rx_hop_listen();
+    return;
+  }
   Radio.TXnb((uint8_t *)frame, false, nullptr, mlrs_tx_radio());
+#if MLRS_HAVE_FLRC
+  if (!Radio.LastTxStartSuccessful()) {
+    g_tlm_busy = 0;
+    g_tlm_busy_ms = 0;
+    mlrs_rx_hop_listen();
+  }
+#endif
   ++g_tx_sent;
 }
 
@@ -2959,20 +3103,8 @@ static void mlrs_rx_send_tlm() {
     return;
   }
   if (tarq_should_retry()) {
-    /* Stock update_rxframe_stats: same seq/payload, refresh LQ/CRC.
-     * New pkt_counter is overlay GCM; run here after DIO/SPI finishes. */
-    refresh_rx_frame(&g_rx_sent, g_lq);
+    // Retry the sealed packet and keep the next prepared payload intact.
     mlrs_rx_air_tx(&g_rx_sent);
-    /* TXnb already copied g_rx_sent. Seal the following seq on the
-     * ~24 ms airtime so the next send_slot stays TXnb-only. If the next
-     * frame is already prepared, its data has left the queues: keep it and
-     * re-seal it so its counter follows the retry's (else up to 70 bytes of
-     * downlink were dropped per retry). */
-    if (g_tlm_ready) {
-      refresh_rx_frame(&g_rx_frame, g_lq);
-    } else {
-      mlrs_rx_prepare_tlm();
-    }
     return;
   }
   /* Do not GCM-seal the current seq here. A late first-time seal
@@ -2982,7 +3114,6 @@ static void mlrs_rx_send_tlm() {
     return;
   }
   memcpy(&g_rx_sent, &g_rx_frame, sizeof(g_rx_sent));
-  memcpy(g_rx_sent_plain, g_rx_frame_plain, sizeof(g_rx_sent_plain));
   g_rx_sent_valid = 1;
   tarq_note_sent((uint8_t)g_rx_frame.status.seq_no);
   g_tlm_ready = 0;
@@ -3026,7 +3157,7 @@ static void mlrs_rx_apply_mbridge(const uint8_t *f, uint8_t n) {
     return;
   }
   if (cmd == 12 && n >= 8 && f[2] == MLRS_P_BIND) {
-    (void)mlrs_bind_apply((const char *)(f + 3), 6);
+    printf("[mLRS] legacy bind request ignored; use coordinated bind\n");
     return;
   }
   if (cmd != 12 || n < 4) {
@@ -3127,17 +3258,41 @@ static void mlrs_rx_process_uplink() {
   if (fail != 0) {
     g_last_rx_fail = fail;
     ++g_rx_fail;
+    g_rx_need_rearm = 1;
+    g_fhss_arm_rx = 1;
     return;
   }
+  g_slot_rx = 1;
+  g_miss_streak = 0;
+  fhss_set_index(frame.status.fhss_index);
+  g_fhss_follow = true;
+  tarq_ack((uint8_t)frame.status.ack);
+  g_tlm_slot_skip = tight_slot() && ((g_rx_ok & 1U) != 0U);
+  g_tlm_slot_pending = 1;
   ++g_rx_ok;
+  if (frame.status.payload_len == MLRS_HELLO_LEN && frame.payload[0] == MLRS_AIR_HELLO) {
+    g_peer_ready = mlrs_check_hello(frame.payload, MLRS_HELLO_LEN);
+    if (g_peer_ready) g_hello_reply_pending = true;
+  }
+  if (g_bind_exchange.phase == MLRS_BIND_DONE && g_bind_staged &&
+      (!frame.status.payload_len || frame.payload[0] != MLRS_AIR_BIND_CHANGE)) {
+    g_bind_exchange.finished = g_bind_candidate;
+  }
   note_valid_rx();
+  if (frame.status.payload_len == 10 && frame.payload[0] == MLRS_AIR_BIND_CHANGE) {
+    receive_bind_change(frame.payload, 10);
+    g_have_rc = false;
+    return;
+  }
+  if (!g_peer_ready || mlrs_ota_bind_change_pending()) return;
   radio_status_note_rem((uint8_t)frame.status.rssi_u7);
   hop_note((uint8_t)frame.status.fhss_index, true);
   if ((frame.status.fhss_index_band != g_band) &&
       (frame.status.fhss_index_band < MLRS_BAND_COUNT)) {
     g_pending_band = (uint8_t)frame.status.fhss_index_band;
   }
-  g_last_rx_spare = (uint8_t)frame.status.spare;
+  const uint8_t advertised = (uint8_t)(frame.status.spare | (frame.status.transmit_antenna << 2));
+  g_last_rx_spare = advertised;
   if (frame.status.payload_len >= 2 &&
       frame.payload[0] == MLRS_RATE_CMD &&
       frame.payload[1] < MLRS_RATE_COUNT) {
@@ -3150,13 +3305,17 @@ static void mlrs_rx_process_uplink() {
     if (frame.payload[2] < MLRS_RATE_COUNT) {
       g_pending_rate = frame.payload[2];
     }
-  } else if ((frame.status.spare != g_rate) &&
-             (frame.status.spare < MLRS_RATE_COUNT)) {
-    g_pending_rate = (uint8_t)frame.status.spare;
+  } else if (advertised != g_rate && advertised < MLRS_RATE_COUNT) {
+    g_pending_rate = advertised;
   }
   uint16_t rc[16];
   unpack_tx_rc(&frame, rc);
-  apply_rc_to_elrs(rc);
+  g_have_rc = g_peer_ready && frame.status.antenna && !mlrs_ota_bind_change_pending();
+  if (g_have_rc) {
+    apply_rc_to_elrs(rc);
+    g_last_rc_ms = millis();
+  }
+  if (frame.status.payload_len == MLRS_HELLO_LEN && frame.payload[0] == MLRS_AIR_HELLO) return;
   if (frame.status.frame_type == FRAME_TYPE_TX_RX_CMD ||
       (frame.status.payload_len == 1 &&
        frame.payload[0] == MLRS_SWITCH_CMD)) {
@@ -3274,22 +3433,15 @@ static bool mlrs_rx_rx_done(SX12xxDriverCommon::rx_status) {
   mlrs_note_good_copy(g_tx_frame.pkt_counter);
   Radio.GetLastPacketStats(); /* RSSI/SNR for linkstats and the TX's dynpower */
   g_last_rf_ms = millis();
-  g_last_rx_ms = millis();
-  g_slot_rx = 1;
   g_rx_need_rearm = (fail == 4) ? 1 : 0;
-  g_miss_streak = 0;
-  fhss_set_index(g_tx_frame.status.fhss_index);
-  g_fhss_follow = true;
-  tarq_ack((uint8_t)g_tx_frame.status.ack);
-  g_tlm_slot_skip =
-      (tight_slot() && ((g_rx_ok & 1U) != 0U)) ? 1 : 0;
-  g_tlm_slot_pending = 1;
   if (fail == 0) {
     g_last_rx_fail = 0;
     g_uplink_pending = 1;
   } else {
     g_last_rx_fail = fail;
     ++g_rx_fail;
+    g_rx_need_rearm = 1;
+    g_fhss_arm_rx = 1;
   }
   return fail == 0;
 }
@@ -3352,8 +3504,7 @@ static void start_mlrs() {
     return;
   }
   if (g_key_unreadable) {
-    printf("[mLRS] stored key is locked to another chip or the PUF did not "
-           "start; not starting (install the key again at /mlrs-key)\n");
+    printf("[mLRS] no usable encryption key; install a key at /mlrs-key\n");
     return;
   }
   load_gcm_counters();
@@ -3393,6 +3544,11 @@ static void start_mlrs() {
   g_seq = 0;
 #endif
   g_valid_window = 0;
+  g_lq_window = {};
+  g_peer_ready = false;
+  g_have_rc = false;
+  g_hello_ms = 0;
+  g_hello_reply_pending = false;
   g_connected = 0;
   g_tx_sent = 0;
   g_rx_ok = 0;
@@ -3403,6 +3559,7 @@ static void start_mlrs() {
   g_last_rx_ms = 0;
 #if MLRS_OTA_IS_TX
   g_tx_send_pending = 0;
+  g_tx_slot_serviced = g_tx_slot_no;
   g_downlink_pending = 0;
   g_logged_switch_cmd = false;
   g_ul_prep_valid = 0;
@@ -3450,6 +3607,7 @@ static void start_mlrs() {
 #if MLRS_OTA_IS_TX
   if (g_tx_send_pending) {
     g_tx_send_pending = 0;
+    g_tx_slot_serviced = g_tx_slot_no;
     mlrs_tx_send_frame();
   }
 #endif
@@ -3471,8 +3629,7 @@ static void start_mlrs() {
          g_secret_ok ? "ok" : "MISSING");
   printf("[mLRS] mux MBridge Lua + CRSF + MAVLinkX in %u/%u-byte payloads\n",
          (unsigned)FRAME_TX_PAYLOAD_LEN, (unsigned)dl_plen());
-  printf("[mLRS] mavlinkx compress=%s (19Hz only, stock X4)\n",
-         sanitize_rate(g_rate) == MLRS_RATE_19HZ ? "on" : "off");
+  printf("[mLRS] mavlinkx X4 opportunistic, protocol v%u\n", MLRS_PROTOCOL_VERSION);
   printf("[mLRS] arq downlink retry=1 (stock), prep-ahead\n");
 #if MLRS_OTA_IS_TX
   printf("[mLRS] ul prep-ahead (19Hz slot)\n");
@@ -3551,7 +3708,6 @@ static void stop_mlrs() {
   FHSSsetCurrIndex(0);
   OtaNonce = 0;
   g_lock_first_elrs_sync = true;
-  mlrs_radio_len(false, false);
   Radio.RXnb();
 #endif
   printf("[mLRS] restored ELRS air protocol\n");
@@ -3565,7 +3721,7 @@ static void apply_protocol(uint8_t protocol) {
   } else {
     stop_mlrs();
   }
-  save_protocol(protocol);
+  save_protocol(g_protocol);
 }
 
 extern "C" bool mlrs_ota_is_active(void) { return g_active; }
@@ -3594,6 +3750,10 @@ extern "C" uint32_t mlrs_ota_tlm_busy_timeout_ms(void) {
 
 extern "C" void mlrs_ota_rx_send_slot(void) {
 #if !MLRS_OTA_IS_TX
+  if (g_active && g_uplink_pending) {
+    g_uplink_pending = 0;
+    mlrs_rx_process_uplink();
+  }
   if (!g_active || g_tlm_slot_pending == 0) {
     return;
   }
@@ -3619,6 +3779,10 @@ extern "C" bool mlrs_ota_take_elrs_first_sync(void) {
 }
 
 extern "C" bool mlrs_ota_is_connected(void) { return g_active && g_connected; }
+extern "C" bool mlrs_ota_rc_is_fresh(void) {
+  return !mlrs_ota_bind_change_pending() &&
+         mlrs_rc_fresh(g_active, g_connected, g_have_rc, g_last_rc_ms, millis());
+}
 
 extern "C" void mlrs_ota_hop_skip_info(uint8_t *skip_count, uint8_t *hop_count,
                                        uint32_t *mask) {
@@ -3657,8 +3821,13 @@ extern "C" uint8_t mlrs_ota_get_protocol(void) {
 }
 
 extern "C" bool mlrs_ota_set_protocol(uint8_t protocol) {
+  if (mlrs_ota_bind_change_pending() || g_bind_tx_journal_pending) return false;
   if (protocol > ELRS_AIR_PROTOCOL_MLRS) {
     return false;
+  }
+  if (protocol == ELRS_AIR_PROTOCOL_MLRS && !g_active) {
+    uint8_t id[4];
+    if (!current_key_id(id)) return false;
   }
   if (protocol == g_protocol && g_pending_protocol == 0xFF) {
     return true;
@@ -3713,6 +3882,7 @@ extern "C" const char *mlrs_ota_rate_options(void) {
 }
 
 extern "C" bool mlrs_ota_set_rate(uint8_t rate) {
+  if (mlrs_ota_bind_change_pending() || g_bind_tx_journal_pending) return false;
   printf("[mLRS] lua/air rate arg=%u\n", (unsigned)rate);
   rate = sanitize_rate(rate);
   if (rate == g_rate && g_pending_rate == 0xFF) {
@@ -3747,6 +3917,7 @@ extern "C" bool mlrs_ota_set_rate(uint8_t rate) {
 }
 
 extern "C" bool mlrs_ota_set_band(uint8_t band) {
+  if (mlrs_ota_bind_change_pending() || g_bind_tx_journal_pending) return false;
   band = sanitize_band(band);
   if (band == g_band && g_pending_band == 0xFF) {
     return true;
@@ -3788,6 +3959,168 @@ extern "C" bool mlrs_ota_set_band(uint8_t band) {
   return true;
 }
 
+static void bind_select_identity(bool candidate) {
+  uint8_t uid[6];
+  if (candidate) mlrs_bind_uid(g_bind_exchange.phrase, uid);
+  else memcpy(uid, g_bind_record.previous_uid, 6);
+  memcpy(UID, uid, 6);
+  memcpy(firmwareOptions.uid, uid, 6);
+  firmwareOptions.hasUID = true;
+  g_bind_candidate = candidate;
+  OtaUpdateCrcInitFromUid();
+  const uint32_t seed = ((uint32_t)UID[2] << 24) | ((uint32_t)UID[3] << 16) |
+                        ((uint32_t)UID[4] << 8) | (UID[5] ^ (uint8_t)OTA_VERSION_ID);
+  FHSSrandomiseFHSSsequence(seed);
+  siw917FhssReapply(seed);
+  derive_sync_from_uid();
+  mlrs_gcm_derive(UID, g_secret, &g_gcm_up, &g_gcm_dn);
+  if (g_active) {
+    apply_mlrs_rate();
+    g_connected = 0;
+    g_valid_window = 0;
+    g_dup_have = 0;
+    g_last_rx_ms = 0;
+#if !MLRS_OTA_IS_TX
+    g_last_rf_ms = 0;
+    g_fhss_follow = false;
+    g_fhss_arm_rx = 0;
+    g_fhss_do_hop = 0;
+#endif
+    setConnectionState(disconnected);
+  }
+}
+
+extern "C" bool mlrs_ota_bind_change_pending(void) {
+  return g_bind_exchange.phase != MLRS_BIND_IDLE;
+}
+
+extern "C" bool mlrs_ota_request_bind_change(const char *phrase, uint8_t len) {
+#if MLRS_OTA_IS_TX
+  if (!g_active || !g_connected || !g_peer_ready || !bind_has_provisioned_key() ||
+      g_bind_tx_journal_pending ||
+      announcing() || mlrs_ota_bind_change_pending() || !phrase || len > 6) return false;
+  char candidate[7];
+  mlrs_bind_sanitize(candidate, phrase, len);
+  snapshot_bind_credentials();
+  if (!strcmp(candidate, g_bind_record.previous_phrase)) return true;
+  g_bind_staged = false;
+  g_bind_candidate = false;
+  return mlrs_bind_begin(&g_bind_exchange, candidate, millis());
+#else
+  (void)phrase; (void)len;
+  return false;
+#endif
+}
+
+static bool service_bind_change() {
+  if (g_bind_tx_peer_confirmed && g_bind_tx_journal_pending) {
+#if MLRS_OTA_IS_TX
+    if (g_tx_air || (int32_t)(millis() - g_bind_storage_retry_ms) < 0) return false;
+    g_bind_storage_retry_ms = millis() + 250U;
+    hwTimer::stop();
+    Radio.SetTxIdleMode();
+    g_bind_tx_journal_pending = elrs_config_mlrs_bind_journal_clear() != 0;
+    g_bind_tx_peer_confirmed = false;
+    if (mlrs_radio_len(false, false)) Radio.RXnb();
+    hwTimer::resume();
+    return true;
+#endif
+  }
+  if (!mlrs_ota_bind_change_pending()) return false;
+#if MLRS_OTA_IS_TX
+  if (g_tx_air) return false;
+#else
+  if (g_tlm_busy) return false;
+  if (g_bind_exchange.phase == MLRS_BIND_DONE && !g_bind_staged) {
+    if ((int32_t)(millis() - g_bind_storage_retry_ms) < 0) return false;
+    g_bind_storage_retry_ms = millis() + 250U;
+    memcpy(g_bind_record.candidate, g_bind_exchange.phrase, 7);
+    g_bind_record.committed = 1;
+    hwTimer::stop(); Radio.SetTxIdleMode();
+    if (!g_bind_journal_written)
+      g_bind_journal_written = elrs_config_mlrs_bind_journal_write(&g_bind_record) == 0;
+    if (g_bind_journal_written && elrs_config_mlrs_commit_identity(UID, g_bind_exchange.phrase) == 0) {
+      g_bind_staged = true;
+      g_tlm_ready = 0;
+      arq_init();
+    } else if (!g_bind_journal_written && (int32_t)(millis() - g_bind_exchange.deadline) >= 0) {
+      bind_select_identity(false);
+      g_bind_exchange = {};
+    }
+    if (mlrs_radio_len(false, false)) Radio.RXnb();
+    hwTimer::resume();
+    return true;
+  }
+#endif
+  uint8_t action = mlrs_bind_action(&g_bind_exchange, MLRS_OTA_IS_TX != 0, millis());
+  if (action == MLRS_BIND_WAIT) return false;
+  if (action == MLRS_BIND_SWITCH) {
+#if MLRS_OTA_IS_TX
+    memcpy(g_bind_record.candidate, g_bind_exchange.phrase, 7);
+    g_bind_record.committed = 0;
+    hwTimer::stop(); Radio.SetTxIdleMode();
+    g_bind_journal_written = elrs_config_mlrs_bind_journal_write(&g_bind_record) == 0;
+    if (!g_bind_journal_written) {
+      g_bind_exchange = {};
+      Radio.RXnb(); hwTimer::resume();
+      return true;
+    }
+#endif
+    g_bind_exchange.finished = false;
+    bind_select_identity(true);
+    return true;
+  }
+#if !MLRS_OTA_IS_TX
+  if (g_bind_staged && (action == MLRS_BIND_ABORT || action == MLRS_BIND_ROLLBACK)) {
+    bind_select_identity(!g_bind_candidate);
+    g_bind_exchange.phase = g_bind_candidate ? MLRS_BIND_DONE : MLRS_BIND_READY;
+    g_bind_exchange.deadline = millis() + (g_bind_candidate ? 5000U : 3000U);
+    g_bind_exchange.finished = false;
+    return true;
+  }
+#endif
+  if (action == MLRS_BIND_STORE) {
+    if ((int32_t)(millis() - g_bind_storage_retry_ms) < 0) return false;
+    g_bind_storage_retry_ms = millis() + 250U;
+    hwTimer::stop(); Radio.SetTxIdleMode();
+#if MLRS_OTA_IS_TX
+    memcpy(g_bind_record.candidate, g_bind_exchange.phrase, 7);
+    g_bind_record.committed = 1;
+    g_bind_journal_written = elrs_config_mlrs_bind_journal_write(&g_bind_record) == 0;
+    bool stored = g_bind_journal_written && elrs_config_mlrs_commit_identity(UID, g_bind_exchange.phrase) == 0;
+#else
+    bool stored = g_bind_staged;
+#endif
+#if MLRS_OTA_IS_TX
+    if (stored) {
+      g_bind_tx_journal_pending = true;
+      g_bind_tx_peer_confirmed = false;
+    }
+    if (stored) {
+#else
+    if (stored && elrs_config_mlrs_bind_journal_clear() == 0) {
+#endif
+      g_bind_exchange = {};
+      g_bind_staged = false;
+      g_bind_journal_written = false;
+      printf("[mLRS] coordinated bind stored\n");
+    }
+    if (mlrs_radio_len(false, false)) Radio.RXnb();
+    hwTimer::resume();
+    return true;
+  }
+  if (action == MLRS_BIND_ROLLBACK) bind_select_identity(false);
+#if MLRS_OTA_IS_TX
+  if (g_bind_journal_written) {
+    g_bind_tx_journal_pending = true;
+    g_bind_tx_peer_confirmed = false;
+  }
+#endif
+  g_bind_exchange = {};
+  g_bind_staged = false;
+  return true;
+}
+
 extern "C" void mlrs_ota_on_elrs_ready(void) {
   g_elrs_ready = true;
 #if MLRS_OTA_IS_TX
@@ -3802,11 +4135,54 @@ extern "C" void mlrs_ota_on_elrs_ready(void) {
   printf("[mLRS] boot air protocol=ELRS band=%s rate=%s (mLRS Lua-selected only)\n",
          g_band == MLRS_BAND_24 ? "2.4GHz" : "915MHz",
          current_rate_cfg()->name);
+  if (elrs_config_mlrs_bind_journal_read(&g_bind_record) == 0 &&
+      g_bind_record.band < MLRS_BAND_COUNT && g_bind_record.rate < MLRS_RATE_COUNT) {
+    g_bind_journal_written = true;
+    g_bind_storage_retry_ms = millis();
+    load_or_make_secret();
+    if (bind_has_provisioned_key()) {
+      g_band = g_bind_record.band;
+      g_rate = g_bind_record.rate;
+      save_band(g_band);
+      save_rate(g_rate);
+      memcpy(g_bind_exchange.phrase, g_bind_record.candidate, 7);
+#if MLRS_OTA_IS_TX
+      if (!g_bind_record.committed) {
+        bind_select_identity(false);
+        g_bind_exchange = {};
+        g_bind_tx_journal_pending = true;
+        start_mlrs();
+        return;
+      }
+#endif
+      bind_select_identity(true);
+      const bool stored = elrs_config_mlrs_commit_identity(UID, g_bind_exchange.phrase) == 0;
+#if MLRS_OTA_IS_TX
+      if (stored) {
+        g_bind_tx_journal_pending = true;
+        g_bind_exchange = {};
+      } else {
+        g_bind_exchange.phase = MLRS_BIND_CONFIRM;
+        g_bind_exchange.finished = true;
+      }
+#else
+      g_bind_staged = stored;
+      g_bind_exchange.phase = MLRS_BIND_DONE;
+      g_bind_exchange.deadline = millis() + 5000U;
+#endif
+      start_mlrs();
+    }
+  }
 }
 
 extern "C" void mlrs_ota_loop(void) {
   if (g_active) {
-    mlrs_ctr_service();
+#if MLRS_OTA_IS_TX
+    if (!g_tx_air) mlrs_ctr_service();
+#else
+    if (!g_tlm_busy) mlrs_ctr_service();
+#endif
+    if (service_bind_change()) return;
   }
 #if MLRS_OTA_IS_TX
   while (g_dyn_miss_pending != 0U) {
@@ -3846,8 +4222,30 @@ extern "C" void mlrs_ota_loop(void) {
    * tock; decrypt on the next pass while listening. */
   uint8_t sent_this_pass = 0;
   if (g_active && g_tx_send_pending) {
+    if (g_tx_air && (uint32_t)(micros() - g_tx_air_started_us) >= current_rate_cfg()->interval_us) {
+      Radio.SetTxIdleMode();
+      g_tx_air = 0;
+      mlrs_radio_len(false, false);
+      Radio.RXnb();
+    }
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    const uint32_t slot = g_tx_slot_no;
+    const uint32_t deadline = g_tx_deadline_us;
     g_tx_send_pending = 0;
-    mlrs_tx_send_frame();
+    __set_PRIMASK(primask);
+    const uint32_t missed = slot - g_tx_slot_serviced;
+    g_tx_slot_serviced = slot;
+    if (missed > 1 && !announcing()) {
+      if (g_fhss_need_hop) { fhss_hop(); g_fhss_need_hop = false; }
+      for (uint32_t n = 1; n < missed && n < 256U; ++n) fhss_hop();
+    }
+    if (!g_tx_air && mlrs_slot_timely(micros(), deadline, current_rate_cfg()->interval_us)) {
+      mlrs_tx_send_frame();
+    } else {
+      if (g_fhss_need_hop && !g_tx_air) fhss_hop();
+      g_fhss_need_hop = true;
+    }
     sent_this_pass = 1;
   }
   if (g_active && sent_this_pass == 0) {
@@ -3882,6 +4280,7 @@ extern "C" void mlrs_ota_loop(void) {
       (int32_t)(millis() - g_tlm_busy_ms) >=
           (int32_t)mlrs_ota_tlm_busy_timeout_ms()) {
     printf("[mLRS] tlm TX watchdog, re-arm RX\n");
+    Radio.SetTxIdleMode();
     g_tlm_busy = 0;
     g_tlm_busy_ms = 0;
     g_tlm_ready = 0;
@@ -3900,8 +4299,9 @@ extern "C" void mlrs_ota_loop(void) {
       fhss_hop();
     }
     g_fhss_do_hop = 0;
-    mlrs_radio_len(false, false);
-    Radio.SetFrequencyReg(fhss_curr(), SX12XX_Radio_All, true, 0);
+    if (mlrs_radio_len(false, false))
+      Radio.SetFrequencyReg(fhss_curr(), SX12XX_Radio_All, true, 0);
+    else g_fhss_arm_rx = 1;
   }
   /* Seal the next downlink while this one is on air (g_tlm_busy) or
    * after TXdone. send_slot stays TXnb-only. Not in RXdone. */
@@ -3969,7 +4369,7 @@ extern "C" void mlrs_ota_loop(void) {
   if (config_changed) {
     apply_mlrs_rate();
   }
-  if (g_active && !g_connected) {
+  if (g_active && !g_connected && !mlrs_ota_bind_change_pending()) {
     const uint32_t heard_ms = g_last_rf_ms != 0 ? g_last_rf_ms : g_last_rx_ms;
     const bool heard_recently =
         (heard_ms != 0) &&
@@ -3998,20 +4398,24 @@ extern "C" void mlrs_ota_loop(void) {
 #endif
 #if MLRS_OTA_IS_TX
   /* Window can sit at 250, so a 2 s downlink hole still prints lq=100. */
-  if (g_active && g_connected && mlrs_rx_age_lost(g_last_rx_ms) &&
-      g_lq < 3) {
+  if (g_active && g_connected && mlrs_rx_age_lost(g_last_rx_ms)) {
     mlrs_declare_lost();
   }
 #else
   /* Valid-CRC silence for 2 s, and no RF at all (including hop-0 junk).
    * A live TX on hop 0 keeps last_rf fresh. A flashed/off TX does not. */
-  if (g_active && g_connected && mlrs_rx_age_lost(g_last_rx_ms) &&
-      (g_last_rf_ms == 0 || mlrs_rx_age_lost(g_last_rf_ms))) {
+  if (g_active && g_connected && mlrs_rx_age_lost(g_last_rx_ms)) {
     mlrs_declare_lost();
   }
 #endif
   if (g_active && (millis() - g_last_hb_ms) > 2000) {
     g_last_hb_ms = millis();
+    uint32_t air_drops, host_drops;
+    uint16_t air_peak, host_peak;
+    mlrs_mavlinkx_queue_stats(&air_drops, &host_drops, &air_peak, &host_peak);
+    printf("[mLRS] peer=%u queue peak=%u/%u drops=%lu/%lu\n", (unsigned)g_peer_ready,
+           (unsigned)air_peak, (unsigned)host_peak, (unsigned long)air_drops,
+           (unsigned long)host_drops);
 #if MLRS_OTA_IS_TX
     const int pwr_dbm = POWERMGNT::getPowerIndBm();
 #else
@@ -4087,6 +4491,7 @@ extern "C" bool mlrs_ota_handle_msp(const uint8_t *data, uint8_t len) {
   }
   if (data[0] == MSP_ELRS_RXTX_CONFIG && len >= 3 &&
       data[1] == MSP_ELRS_RXTX_SUBCMD_BIND_PHRASE) {
+    if (g_active) return true;
     (void)mlrs_bind_apply((const char *)(data + 2),
                           (uint8_t)(len - 2U));
     return true;
@@ -4094,23 +4499,15 @@ extern "C" bool mlrs_ota_handle_msp(const uint8_t *data, uint8_t len) {
   if (data[0] != MSP_ELRS_SET_AIR_PROTOCOL) {
     return false;
   }
-  if (len >= 4) {
-    g_band = sanitize_band(data[3]);
-    save_band(g_band);
-  }
-  if (len >= 3) {
-    g_rate = sanitize_rate(data[2]);
-    save_rate(g_rate);
-  }
   if (data[1] == ELRS_AIR_PROTOCOL_MLRS) {
     if (len >= (4 + MLRS_GCM_SECRET_LEN)) {
       /* Older TX firmware sent the AES key in clear over the ELRS link.
        * Never take a key from RF: provision it over WiFi (/mlrs-key). */
       printf("[mLRS] ignored a key sent over RF; provision keys over WiFi\n");
+      return true;
     } else if (len >= 9 && data[4] == MLRS_KEY_ID_TAG) {
       uint8_t mine[4];
-      current_key_id(mine);
-      if (memcmp(mine, data + 5, sizeof(mine)) != 0) {
+      if (!current_key_id(mine) || memcmp(mine, data + 5, sizeof(mine)) != 0) {
         g_key_peer_state = MLRS_KEY_PEER_MISMATCH;
         printf("[mLRS] TX key %02X%02X%02X%02X != ours %02X%02X%02X%02X: "
                "staying on ELRS\n",
@@ -4119,7 +4516,16 @@ extern "C" bool mlrs_ota_handle_msp(const uint8_t *data, uint8_t len) {
         return true;
       }
       g_key_peer_state = MLRS_KEY_PEER_MATCH;
-    }
+    } else return true;
+  }
+  if (g_active || mlrs_ota_bind_change_pending()) return true;
+  if (len >= 4 && data[3] < MLRS_BAND_COUNT) {
+    g_band = data[3];
+    save_band(g_band);
+  }
+  if (len >= 3 && data[2] < MLRS_RATE_COUNT) {
+    g_rate = data[2];
+    save_rate(g_rate);
   }
   (void)mlrs_ota_set_protocol(data[1]);
   return true;

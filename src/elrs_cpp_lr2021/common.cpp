@@ -61,6 +61,8 @@ expresslrs_mod_settings_s ExpressLRS_AirRateConfig[RATE_MAX] = {
     // 650 kbps (740 kHz), CR 3/4: -107 dBm (DS Table 3-12), about 0.33 ms on
     // air. Wider than the 500 kHz hopping-rule limit: see docs, "wide sub-GHz FLRC".
     {26, RADIO_TYPE_LR2021_FLRC_900,  RATE_FLRC_900_1000HZ,     LR20XX_FLRC_BR_650_BW_740, LR20XX_FLRC_PULSE_BT_0_5, LR20XX_FLRC_CR_3_4, 32, LR20XX_FLRC_BR_650_BW_740, LR20XX_FLRC_PULSE_BT_0_5, LR20XX_FLRC_CR_3_4, 32, TLM_RATIO_1_128, 2, 1000, OTA4_PACKET_SIZE, 1},
+    {27, RADIO_TYPE_LR1121_LORA_900, RATE_LORA_900_250HZ_1MHZ, LR20XX_LORA_BW_1000, 5, 4, 8, LR20XX_LORA_BW_1000, 5, 4, 8, TLM_RATIO_1_64, 4, 4000, OTA4_PACKET_SIZE, 1},
+    {28, RADIO_TYPE_LR1121_LORA_2G4, RATE_LORA_2G4_500HZ_1MHZ, LR20XX_LORA_BW_1000, 5, 6, 12, LR20XX_LORA_BW_1000, 5, 6, 12, TLM_RATIO_1_128, 4, 2000, OTA4_PACKET_SIZE, 1},
 };
 
 // LR1121 RF Performance Parameters Table
@@ -93,7 +95,9 @@ expresslrs_rf_pref_params_s ExpressLRS_AirRateRFperf[RATE_MAX] = {
     // FLRC sub-GHz (this firmware): sensitivity from DS Table 3-12, TOA from DS 18.3.
     {24, -111,   812, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
     {25, -111,  1015, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
-    {26, -107,   325, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE}
+    {26, -107,   325, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
+    {27, -107, 1608, 3500, 2500, 600, 5000, SNR_SCALE(1), SNR_SCALE(3.0)},
+    {28, -104, 1225, 2500, 2500, 3, 5000, SNR_SCALE(5), SNR_SCALE(9.5)}
 };
 
 expresslrs_mod_settings_s *get_elrs_airRateConfig(uint8_t index)
@@ -116,15 +120,24 @@ expresslrs_rf_pref_params_s *get_elrs_RFperfParams(uint8_t index)
 
 uint8_t get_elrs_HandsetRate_max(uint8_t rateIndex, uint32_t minInterval)
 {
-    while (rateIndex < RATE_MAX)
-    {
-        expresslrs_mod_settings_s const * const ModParams = &ExpressLRS_AirRateConfig[rateIndex];
-        uint32_t handsetInterval = ModParams->interval * ModParams->numOfSends;
-        if (handsetInterval >= minInterval && isSupportedRFRate(rateIndex))
-            break;
-        ++rateIndex;
+    if (rateIndex >= RATE_MAX) rateIndex = 0;
+    const auto radioType = ExpressLRS_AirRateConfig[rateIndex].radio_type;
+    const auto band = [](uint8_t type) {
+        if (type == RADIO_TYPE_LR1121_LORA_DUAL) return 2;
+        return (type == RADIO_TYPE_LR1121_LORA_900 || type == RADIO_TYPE_LR1121_GFSK_900 ||
+                type == RADIO_TYPE_LR2021_FLRC_900) ? 0 : 1;
+    };
+    uint8_t fallback = rateIndex;
+    uint32_t slowest = 0;
+    for (uint8_t n = 0; n < RATE_MAX; ++n) {
+        const uint8_t i = (rateIndex + n) % RATE_MAX;
+        const auto &mode = ExpressLRS_AirRateConfig[i];
+        if (band(mode.radio_type) != band(radioType) || !isSupportedRFRate(i)) continue;
+        const uint32_t interval = mode.interval * mode.numOfSends;
+        if (interval >= minInterval) return i;
+        if (interval > slowest) { slowest = interval; fallback = i; }
     }
-    return rateIndex;
+    return fallback;
 }
 
 bool ICACHE_RAM_ATTR enumRatetoIndex(expresslrs_RFrates_e const eRate, uint8_t &idx)
@@ -152,7 +165,7 @@ uint8_t ICACHE_RAM_ATTR enumRatetoIndexSafe(expresslrs_RFrates_e const eRate)
 
     // Match upstream fallback behavior: if a slow 25 Hz enum is unavailable,
     // prefer the slowest supported table entry; otherwise fall back to fastest.
-    return (eRate == RATE_LORA_900_25HZ) ? RATE_MAX - 1 : 0;
+    return (eRate == RATE_LORA_900_25HZ) ? 7 : 0;
 }
 
 uint8_t ICACHE_RAM_ATTR enumRatetoIndex(expresslrs_RFrates_e const eRate)
@@ -185,6 +198,8 @@ uint8_t TLMBurstMaxForRateRatio(uint16_t const rateHz, uint8_t const ratioDiv)
 bool isSupportedRFRate(uint8_t index)
 {
     expresslrs_mod_settings_s *const ModParams = get_elrs_airRateConfig(index);
+    if (ModParams->enum_rate == RATE_LORA_900_250HZ_1MHZ && firmwareOptions.domain != 1)
+        return false;
 
     // Crossband LR1121 rates need explicit FHSS/band routing. Same-band
     // Gemini still presents as dual radio, but should not scan rate 18/19 yet.

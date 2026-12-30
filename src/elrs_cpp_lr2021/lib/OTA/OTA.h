@@ -36,7 +36,7 @@ typedef struct {
             newTlmRatio:3,
             geminiMode:1,
             otaProtocol:2,
-            free:1;
+            switchEncMode12:1;
     uint8_t UID4;
     uint8_t UID5;
 } PACKED OTA_Sync_s;
@@ -168,6 +168,7 @@ typedef struct {
 } PACKED OTA_Packet_s;
 
 extern bool OtaIsFullRes;
+extern uint8_t OtaNumChannels;
 extern volatile uint8_t OtaNonce;
 extern uint16_t OtaCrcInitializer;
 extern volatile uint32_t OtaUplinkPowerDecodeCount;
@@ -204,6 +205,9 @@ void OtaSetFullResNextChannelSet(bool next);
 #if defined(TARGET_RX) || defined(UNIT_TEST)
 typedef bool (*UnpackChannelData_t)(OTA_Packet_s const * const otaPktPtr, uint32_t *channelData);
 extern UnpackChannelData_t OtaUnpackChannelData;
+void OtaResetChannelDataComplete();
+bool OtaIsChannelDataComplete(const uint32_t *channelData);
+bool OtaIsChannelInCurrentMode(uint8_t channel);
 #endif
 
 void OtaPackAirportData(OTA_Packet_s * const otaPktPtr, FIFO<AP_MAX_BUF_LEN> *inputBuffer);

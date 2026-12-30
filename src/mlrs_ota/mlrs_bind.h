@@ -14,6 +14,7 @@ extern "C" {
  * phrase-derived mLRS secret. Same 6-char phrase on TX and RX. */
 void mlrs_bind_sanitize(char out[7], const char *in, uint8_t len);
 bool mlrs_bind_apply(const char *phrase, uint8_t len);
+void mlrs_bind_uid(const char *phrase, uint8_t uid[6]);
 void mlrs_bind_get_phrase(char out[7]);
 /* Key derived from the stored bind phrase; false if no phrase is stored. */
 bool mlrs_bind_phrase_secret(uint8_t out[32]);

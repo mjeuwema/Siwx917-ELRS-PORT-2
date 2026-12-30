@@ -141,7 +141,7 @@ int main() {
   g_send_limit = MLRS_GCM_CTR_MAX;
   g_ctr_exhausted = 0;
   CHECK(next_send_counter() == MLRS_GCM_CTR_MAX - 1);
-  CHECK(next_send_counter() == MLRS_GCM_CTR_MAX);
+  CHECK(next_send_counter() == 0);
   CHECK(!mlrs_send_counter_reserved());
 
   printf("%s (%d failures)\n", failures ? "FAILED" : "PASSED", failures);

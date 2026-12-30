@@ -27,6 +27,8 @@ uint8_t mlrs_pack_radio_status(uint8_t *dst, uint8_t max, uint8_t rssi,
                                uint8_t remrssi, uint8_t txbuf, uint8_t noise);
 uint16_t mlrs_mavlinkx_air_pending(void);
 uint32_t mlrs_mavlinkx_take_link_out_bytes(void);
+void mlrs_mavlinkx_queue_stats(uint32_t *air_drops, uint32_t *host_drops,
+                               uint16_t *air_peak, uint16_t *host_peak);
 
 #ifdef __cplusplus
 }

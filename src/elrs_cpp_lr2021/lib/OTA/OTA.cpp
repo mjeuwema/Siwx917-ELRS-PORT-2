@@ -20,6 +20,7 @@ static_assert(sizeof(OTA_Packet4_s) == OTA4_PACKET_SIZE, "OTA4 packet stuct is i
 static_assert(sizeof(OTA_Packet8_s) == OTA8_PACKET_SIZE, "OTA8 packet stuct is invalid!");
 
 bool OtaIsFullRes;
+uint8_t OtaNumChannels;
 volatile uint8_t OtaNonce;
 uint16_t OtaCrcInitializer;
 OtaSwitchMode_e OtaSwitchModeCurrent;
@@ -309,6 +310,7 @@ bool isArmed;       // global arming status for other functions
 
 // Current ChannelData unpacker function being used by RX
 UnpackChannelData_t OtaUnpackChannelData;
+static bool OtaChannelDataComplete;
 
 #if defined(DEBUG_RCVR_LINKSTATS)
 // Sequential PacketID from the TX
@@ -468,6 +470,11 @@ bool ICACHE_RAM_ATTR UnpackChannelData8ch(OTA_Packet_s const * const otaPktPtr, 
     {
         chDstLow = 0;
         chDstHigh = (ota8->rc.isHighAux) ? 8 : 4;
+        if (ota8->rc.isHighAux && OtaNumChannels != 12)
+        {
+            OtaNumChannels = 12;
+            OtaResetChannelDataComplete();
+        }
         // For 8ch and 12ch mode, Arm status is placed in CH14/AUX10 just like non-fullres
         channelData[13] = BIT_to_CRSF(isArmed);
     }
@@ -482,6 +489,32 @@ bool ICACHE_RAM_ATTR UnpackChannelData8ch(OTA_Packet_s const * const otaPktPtr, 
     OtaLastUplinkPowerDecodeSource = 2; // Full-res OTA8 RC packet
     OtaUplinkPowerDecodeCount++;
     return ota8->rc.stubbornAck;
+}
+
+void OtaResetChannelDataComplete()
+{
+    OtaChannelDataComplete = false;
+}
+
+bool OtaIsChannelInCurrentMode(uint8_t channel)
+{
+    return channel < OtaNumChannels || channel == 13;
+}
+
+bool ICACHE_RAM_ATTR OtaIsChannelDataComplete(const uint32_t *channelData)
+{
+#if defined(DEBUG_RCVR_LINKSTATS)
+    (void)channelData;
+    return true;
+#else
+    if (!OtaChannelDataComplete) {
+        for (uint8_t ch = 0; ch < OtaNumChannels; ++ch) {
+            if (channelData[ch] == CRSF_CHANNEL_VALUE_UNSET) return false;
+        }
+        OtaChannelDataComplete = OtaNumChannels != 0;
+    }
+    return OtaChannelDataComplete;
+#endif
 }
 #endif
 
@@ -556,6 +589,8 @@ void ICACHE_RAM_ATTR OtaGeneratePacketCrcForNonce(OTA_Packet_s * const otaPktPtr
 void OtaUpdateSerializers(OtaSwitchMode_e const switchMode, uint8_t packetSize)
 {
     OtaIsFullRes = (packetSize == OTA8_PACKET_SIZE);
+    OtaNumChannels = !OtaIsFullRes ? 12 : switchMode == smHybridOr16ch ? 16 :
+                     switchMode == sm12ch ? 12 : 8;
     
 #if SIW917_ELRS_OTA_SERIALIZER_LOG
     extern void debugPrintf(const char* fmt, ...);
@@ -641,12 +676,14 @@ void OtaUnpackAirportData(OTA_Packet_s const * const otaPktPtr, FIFO<AP_MAX_BUF_
 {
     if (OtaIsFullRes)
     {
-        uint8_t count = otaPktPtr->full.airport.count;
+        const uint8_t count = std::min((uint8_t)otaPktPtr->full.airport.count,
+                                       (uint8_t)sizeof(otaPktPtr->full.airport.payload));
         outputBuffer->atomicPushBytes(otaPktPtr->full.airport.payload, count);
     }
     else
     {
-        uint8_t count = otaPktPtr->std.airport.count;
+        const uint8_t count = std::min((uint8_t)otaPktPtr->std.airport.count,
+                                       (uint8_t)sizeof(otaPktPtr->std.airport.payload));
         outputBuffer->atomicPushBytes(otaPktPtr->std.airport.payload, count);
     }
 }

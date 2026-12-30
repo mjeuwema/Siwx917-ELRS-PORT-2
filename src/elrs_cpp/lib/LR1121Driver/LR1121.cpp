@@ -922,6 +922,8 @@ void SIW917_ELRS_RAMFUNC_ATTR ICACHE_RAM_ATTR LR1121Driver::TXnb(
   outBuffer[PayloadLength] = 0;
   outBuffer[PayloadLength + 1] = 0;
   outBuffer[PayloadLength + 2] = 0;
+  // ELRS 4.2: entering FSK TX directly from continuous RX can truncate TX.
+  if (useFSK) SetMode(LR1121_MODE_FS, radioNumber);
   if (sendGeminiBuffer) {
     WORD_ALIGNED_ATTR uint8_t outBufferGemini[128];
     codec->encode(outBufferGemini, dataGemini, PayloadLength);
@@ -993,6 +995,7 @@ LR1121Driver::RXnbISR(SX12XX_Radio_Number_t radioNumber) {
   codec->decode(RXdataBuffer, rx_buf + 6, effectivePayloadLength);
   packetAccepted = RXdoneCallback(SX12XX_RX_OK);
   if (!packetAccepted) {
+    DecodeRssiSnr(radioNumber, rx_buf);
 #if defined(DEBUG_RCVR_SIGNAL_STATS)
     rxSignalStats[radioNumber == SX12XX_Radio_1 ? 0 : 1].fail_count++;
 #endif

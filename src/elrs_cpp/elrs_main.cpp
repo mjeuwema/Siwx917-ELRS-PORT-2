@@ -40,6 +40,7 @@
 #include "msptypes.h"
 #include "siw917_elrs_timing.h"
 #include "mlrs_ota.h"
+#include "mlrs_mavlink_rc.h"
 
 // Standard includes
 #include <new>
@@ -1168,7 +1169,8 @@ static uint8_t getNormalOtaSerialProtocol(uint8_t storedProtocol) {
 
 static uint8_t getDesiredActiveSerialProtocol() {
   if (mlrs_ota_is_active()) {
-    return ELRS_SERIAL_MAVLINK;
+    const uint8_t protocol = getStoredSerialProtocol();
+    return elrs_serial_protocol_is_supported(protocol) ? protocol : (uint8_t)ELRS_SERIAL_CRSF;
   }
   if (TxOtaProtocol == TX_MAVLINK_MODE) {
     return ELRS_SERIAL_MAVLINK;
@@ -1231,12 +1233,18 @@ static int32_t mapInt32(int32_t x, int32_t inMin, int32_t inMax,
   return (x - inMin) * (outMax - outMin) / (inMax - inMin) + outMin;
 }
 
+static void copyElrsSerialChannels(uint32_t *out) {
+  for (uint8_t i = 0; i < CRSF_NUM_CHANNELS; ++i)
+    out[i] = ChannelData[i] == CRSF_CHANNEL_VALUE_UNSET ?
+             CRSF_CHANNEL_VALUE_EXT_MIN : ChannelData[i];
+}
+
 static void prepareCrsfSerialChannels(uint32_t *outChannels) {
   if (outChannels == nullptr) {
     return;
   }
 
-  memcpy(outChannels, ChannelData, CRSF_NUM_CHANNELS * sizeof(outChannels[0]));
+  copyElrsSerialChannels(outChannels);
 
   // Upstream CRSF serial uses channels 15/16 for LQ/RSSI unless the OTA mode is
   // carrying a real 16-channel payload.
@@ -2308,6 +2316,18 @@ void ChannelDataReset() {
   }
 }
 
+static void resetElrsChannelAcquisition() {
+  for (uint8_t i = 0; i < CRSF_NUM_CHANNELS; ++i)
+    ChannelData[i] = CRSF_CHANNEL_VALUE_UNSET;
+  OtaResetChannelDataComplete();
+}
+
+static void forwardCompleteElrsChannels() {
+  uint32_t out[CRSF_NUM_CHANNELS];
+  copyElrsSerialChannels(out);
+  channelCallback(out, CRSF_NUM_CHANNELS);
+}
+
 static uint8_t getConfiguredFailsafeMode() {
   elrs_config_t *cfg = elrs_config_get();
   if (cfg == nullptr || cfg->failsafe_mode > ELRS_FAILSAFE_SET) {
@@ -2433,6 +2453,11 @@ static bool updateTeamraceModelMatch() {
     return false;
   }
 
+  if (!OtaIsChannelInCurrentMode(getConfiguredTeamraceChannel())) {
+    teamraceHasModelMatch = false;
+    return false;
+  }
+
   const bool shouldForwardChannels = teamraceOutputInhibitState < troiInhibit;
   const uint8_t newTeamracePosition = teamraceChannelToConfigValue();
 
@@ -2480,11 +2505,13 @@ static bool shouldOutputSerialRcFrames() {
   }
 
   if (connectionState == connected) {
-    return connectionHasModelMatch &&
+    return !SwitchModePending && OtaIsChannelDataComplete(ChannelData) &&
+           connectionHasModelMatch &&
            (!teamraceIsEnabled() || teamraceHasModelMatch);
   }
 
   const uint8_t failsafeMode = getConfiguredFailsafeMode();
+  if (connectionState == tentative) return false;
   if (failsafeMode == ELRS_FAILSAFE_LAST) {
     return lastConnectionHadModelMatch;
   }
@@ -2852,6 +2879,7 @@ static void waitForRecentTockBeforeTimerStop() {
 }
 
 static void ICACHE_RAM_ATTR TentativeConnection(unsigned long now) {
+  resetElrsChannelAcquisition();
   PFDloop.reset();
   setConnectionState(tentative);
   connectionHasModelMatch = false;
@@ -2937,7 +2965,8 @@ static void LostConnection(bool resumeRx) {
   PfdPrevRawOffset = 0;
   GotConnectionMillis = 0;
   uplinkLQ = 0;
-  lastConnectionHadModelMatch = connectionHasModelMatch && teamraceHasModelMatch;
+  lastConnectionHadModelMatch = connectionHasModelMatch && teamraceHasModelMatch &&
+                                OtaIsChannelDataComplete(ChannelData);
   if (getConfiguredFailsafeMode() == ELRS_FAILSAFE_SET) {
     ChannelDataReset();
   }
@@ -3067,7 +3096,8 @@ ProcessRfPacket_SYNC(uint32_t const now, OTA_Sync_s const *const otaSync) {
   // Will change the packet air rate in loop() if this changes
   ExpressLRS_nextAirRateIndex =
       enumRatetoIndex((expresslrs_RFrates_e)otaSync->rfRateEnum);
-  updateSwitchModePendingFromOta(otaSync->switchEncMode);
+  const uint8_t switchMode = otaSync->switchEncMode | (otaSync->switchEncMode12 << 1);
+  if (switchMode <= sm12ch) updateSwitchModePendingFromOta(switchMode);
 
   // Update TLM ratio
   expresslrs_tlm_ratio_e TLMrateIn =
@@ -3198,9 +3228,10 @@ ProcessRfPacket_RC(OTA_Packet_s const *const otaPktPtr) {
   }
   InvalidatePrebuiltTelemetry();
 
-  const bool shouldForwardChannels = updateTeamraceModelMatch();
+  const bool shouldForwardChannels = OtaIsChannelDataComplete(ChannelData) &&
+                                     updateTeamraceModelMatch();
   if (connectionHasModelMatch && shouldForwardChannels && channelCallback) {
-    channelCallback(ChannelData, CRSF_NUM_CHANNELS);
+    forwardCompleteElrsChannels();
   }
 }
 
@@ -4094,6 +4125,7 @@ static void SetRFLinkRate(uint8_t index, bool bindMode) {
 
   // Update OTA serializers
   OtaUpdateSerializers(smWideOr8ch, ModParams->PayloadLength);
+  resetElrsChannelAcquisition();
   DataUlReceiver.setMaxPackageIndex(ELRS_MSP_MAX_PACKAGES);
   TelemetrySender.setMaxPackageIndex(OtaIsFullRes ? ELRS8_DATA_DL_MAX_PACKAGES
                                                   : ELRS4_DATA_DL_MAX_PACKAGES);
@@ -4579,6 +4611,7 @@ static void updateSwitchMode() {
 
   OtaUpdateSerializers((OtaSwitchMode_e)(SwitchModePending - 1),
                        ExpressLRS_currAirRate_Modparams->PayloadLength);
+  resetElrsChannelAcquisition();
   SwitchModePending = 0;
 }
 
@@ -4603,17 +4636,14 @@ static void DataUlReceiveComplete() {
   case MSP_ELRS_RXTX_CONFIG:
     {
       uint8_t n = DataUlReceiver.GetReceivedLength();
-      if (n < 4) {
-        n = 4;
-      }
-      mlrs_ota_handle_msp(DataUlBuffer, n);
+      if (n >= 3) mlrs_ota_handle_msp(DataUlBuffer, n);
     }
     break;
   case MSP_ELRS_SET_RX_WIFI_MODE:
     elrs_cpp_request_wifi_mode();
     break;
   case MSP_ELRS_BIND:
-    if (InBindingMode) {
+    if (InBindingMode && DataUlReceiver.GetReceivedLength() >= 5) {
       OnELRSBindMSP(&DataUlBuffer[1]);
     }
     break;
@@ -4622,6 +4652,7 @@ static void DataUlReceiveComplete() {
       uint32_t mavlinkLen = DataUlBuffer[1];
       if ((mavlinkLen > 0) &&
           ((mavlinkLen + CRSF_FRAME_NOT_COUNTED_BYTES) <= sizeof(DataUlBuffer)) &&
+          ((mavlinkLen + CRSF_FRAME_NOT_COUNTED_BYTES) <= DataUlReceiver.GetReceivedLength()) &&
           crsf_serial_is_ready()) {
         (void)crsf_serial_send_frame(&DataUlBuffer[CRSF_FRAME_NOT_COUNTED_BYTES],
                                      mavlinkLen);
@@ -4637,7 +4668,10 @@ static void DataUlReceiveComplete() {
       dataUlLastFrameType = receivedHeader->type;
       dataUlLastFrameLen =
           frameLen > UINT8_MAX ? UINT8_MAX : (uint8_t)frameLen;
-      if (frameLen >= CRSF_MIN_PACKET_LEN && frameLen <= CRSF_MAX_PACKET_LEN) {
+      if (frameLen >= CRSF_MIN_PACKET_LEN && frameLen <= CRSF_MAX_PACKET_LEN &&
+          frameLen <= DataUlReceiver.GetReceivedLength() &&
+          (receivedHeader->type < CRSF_FRAMETYPE_DEVICE_PING ||
+           receivedHeader->frame_size >= CRSF_FRAME_LENGTH_EXT_TYPE_CRC)) {
         switch (receivedHeader->type) {
         case CRSF_FRAMETYPE_DEVICE_PING:
         case CRSF_FRAMETYPE_PARAMETER_READ:
@@ -4757,48 +4791,25 @@ static uint16_t crsf_chan_to_us(uint32_t crsf) {
   return (uint16_t)(988U + ((crsf - 172U) * 1024U) / 1639U);
 }
 
-static uint16_t mavlink1_crc(const uint8_t *buf, uint8_t len, uint8_t extra) {
-  uint16_t crc = 0xFFFF;
-  for (uint8_t i = 0; i < len; ++i) {
-    uint8_t tmp = buf[i] ^ (uint8_t)(crc & 0xFF);
-    tmp ^= (uint8_t)(tmp << 4);
-    crc = (uint16_t)((crc >> 8) ^ (tmp << 8) ^ (tmp << 3) ^ (tmp >> 4));
-  }
-  uint8_t tmp = extra ^ (uint8_t)(crc & 0xFF);
-  tmp ^= (uint8_t)(tmp << 4);
-  crc = (uint16_t)((crc >> 8) ^ (tmp << 8) ^ (tmp << 3) ^ (tmp >> 4));
-  return crc;
-}
-
-static void sendMavlinkRcOverride() {
+static bool sendMavlinkRcOverride(bool release) {
   if (!crsf_serial_is_ready()) {
-    return;
+    return false;
   }
-  uint8_t buf[26];
+  uint8_t buf[46];
   static uint8_t seq;
-  buf[0] = 0xFE;
-  buf[1] = 18;
-  buf[2] = seq++;
-  buf[3] = 255;
-  buf[4] = 190;
-  buf[5] = 70;
-  for (uint8_t i = 0; i < 8; ++i) {
-    const uint16_t us = crsf_chan_to_us(ChannelData[i]);
-    buf[6U + (i * 2U)] = (uint8_t)(us & 0xFF);
-    buf[7U + (i * 2U)] = (uint8_t)(us >> 8);
-  }
-  const uint16_t crc = mavlink1_crc(&buf[1], 23, 124);
-  buf[24] = (uint8_t)(crc & 0xFF);
-  buf[25] = (uint8_t)(crc >> 8);
-  (void)crsf_serial_send_frame(buf, sizeof(buf));
+  uint16_t channels[16];
+  for (uint8_t i = 0; i < 16; ++i) channels[i] = crsf_chan_to_us(ChannelData[i]);
+  const elrs_config_t *cfg = elrs_config_get();
+  mlrs_pack_rc_override16(buf, seq++, cfg ? cfg->mavlink_source_sys_id : 255,
+                          cfg ? cfg->mavlink_target_sys_id : 1, channels, release);
+  return crsf_serial_send_frame(buf, sizeof(buf)) == 0;
 }
 
 static void serviceMlrsHostBridge(unsigned long now) {
   if (mlrs_ota_tlm_busy()) {
     return;
   }
-  if (updateActiveSerialProtocol() ||
-      appliedSerialProtocol != ELRS_SERIAL_MAVLINK) {
+  if (updateActiveSerialProtocol()) {
     applyConfiguredSerialProtocol();
   }
   if (dataUlReady) {
@@ -4807,10 +4818,31 @@ static void serviceMlrsHostBridge(unsigned long now) {
   updateSerialRxState();
   crsfReceiver.processPending(!otaConnector.IsEmpty());
 
+  if (appliedSerialProtocol != ELRS_SERIAL_MAVLINK) {
+    static uint32_t lastOutput = 0;
+    const uint8_t protocol = getConfiguredSerialProtocol();
+    if (mlrs_ota_rc_is_fresh() && now - lastOutput >= serialRcOutputIntervalMs(protocol)) {
+      lastOutput = now;
+      if (serialProtocolUsesSbus(protocol)) {
+        (void)crsf_serial_send_sbus_channels(ChannelData, false, false);
+      } else if (serialProtocolUsesSumd(protocol)) {
+        (void)crsf_serial_send_sumd_channels(ChannelData);
+      } else if (configuredSerialProtocolSendsRc()) {
+        (void)crsf_serial_send_channels(ChannelData);
+      }
+    }
+    return;
+  }
+
   static uint32_t lastRcOverrideMs = 0;
+  static bool overrideActive = false;
   if ((now - lastRcOverrideMs) >= 20U) {
     lastRcOverrideMs = now;
-    sendMavlinkRcOverride();
+    if (mlrs_ota_rc_is_fresh()) {
+      if (sendMavlinkRcOverride(false)) overrideActive = true;
+    } else if (overrideActive && sendMavlinkRcOverride(true)) {
+      overrideActive = false;
+    }
   }
 }
 
@@ -5756,10 +5788,14 @@ void elrs_loop(void) {
     lastRcOutput = now;
     if (serialProtocolUsesSbus(serialProtocol)) {
       const bool failsafeActive = connectionState != connected;
-      (void)crsf_serial_send_sbus_channels(ChannelData, failsafeActive,
+      uint32_t out[CRSF_NUM_CHANNELS];
+      copyElrsSerialChannels(out);
+      (void)crsf_serial_send_sbus_channels(out, failsafeActive,
                                            failsafeActive);
     } else if (serialProtocolUsesSumd(serialProtocol)) {
-      (void)crsf_serial_send_sumd_channels(ChannelData);
+      uint32_t out[CRSF_NUM_CHANNELS];
+      copyElrsSerialChannels(out);
+      (void)crsf_serial_send_sumd_channels(out);
     } else {
       uint32_t crsfChannels[CRSF_NUM_CHANNELS] = {};
       prepareCrsfSerialChannels(crsfChannels);
