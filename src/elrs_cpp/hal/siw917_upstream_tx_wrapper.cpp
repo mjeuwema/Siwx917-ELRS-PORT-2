@@ -27,6 +27,7 @@ void loop();
 
 extern StubbornSender DataUlSender;
 extern TXOTAConnector otaConnector;
+extern volatile bool wifiModeActive;
 
 RXtimerState_e RXtimerState = tim_disconnected;
 
@@ -163,6 +164,7 @@ extern "C" void elrs_tx_start(void)
     }
 
     siw917_upstream_tx_running = true;
+    wifiModeActive = false;
     hwTimer::resume();
     printf("[ELRS_CPP] upstream TX scheduler started\n");
 }
@@ -281,6 +283,7 @@ extern "C" void elrs_exit_binding_mode(void)
 extern "C" void elrs_tx_enter_wifi_update(void)
 {
     InBindingMode = false;
+    wifiModeActive = true;
     setConnectionState(wifiUpdate);
 }
 

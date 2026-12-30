@@ -307,33 +307,40 @@ endfunction()
 function(siw917_generate_mavlink_backpack_source input_file output_var)
     set(old_block
 "#if defined(PLATFORM_ESP32)
-#include \"devScreen.h\"
 #include \"devBLE.h\"
+#include \"devBackpack.h\"
+#if !defined(PLATFORM_ESP32_C3)
+#include \"devScreen.h\"
 #include \"devGsensor.h\"
 #include \"devThermal.h\"
 #include \"devPDET.h\"
-#include \"devBackpack.h\"
+#endif
 #else
 // Fake functions for 8285
 void checkBackpackUpdate() {}
+void feedUSB(const uint8_t *, const uint16_t) {}
 void sendCRSFTelemetryToBackpack(uint8_t *) {}
 void sendMAVLinkTelemetryToBackpack(uint8_t *) {}
 #endif")
     set(new_block
 "#if defined(PLATFORM_ESP32)
-#include \"devScreen.h\"
 #include \"devBLE.h\"
+#include \"devBackpack.h\"
+#if !defined(PLATFORM_ESP32_C3)
+#include \"devScreen.h\"
 #include \"devGsensor.h\"
 #include \"devThermal.h\"
 #include \"devPDET.h\"
-#include \"devBackpack.h\"
+#endif
 #elif defined(PLATFORM_SIW917)
 void checkBackpackUpdate();
+void feedUSB(const uint8_t *, const uint16_t) {}
 void sendCRSFTelemetryToBackpack(uint8_t *);
 void sendMAVLinkTelemetryToBackpack(uint8_t *);
 #else
 // Fake functions for 8285
 void checkBackpackUpdate() {}
+void feedUSB(const uint8_t *, const uint16_t) {}
 void sendCRSFTelemetryToBackpack(uint8_t *) {}
 void sendMAVLinkTelemetryToBackpack(uint8_t *) {}
 #endif")
@@ -577,8 +584,9 @@ extern \"C\" void siw917_tx_publish_mlrs_linkstats(void)
     # recognised by modulation (FLRC, not 2.4 GHz, 650 kbps = 0x04) so this
     # also compiles where the rate does not exist (LR1121 builds).
     set(old_fhss_band "  FHSSusePrimaryFreqBand = !RadioBandMod::isB2G4(ModParams->radio_type);")
-    set(new_fhss_band "  siw917FhssSelectWide915(RadioBandMod::isFLRC(ModParams->radio_type) &&
-                          !RadioBandMod::isB2G4(ModParams->radio_type) && ModParams->bw == 0x04,
+    set(new_fhss_band "  siw917FhssSelectWide915(!RadioBandMod::isB2G4(ModParams->radio_type) &&
+                          ((RadioBandMod::isFLRC(ModParams->radio_type) && ModParams->bw == 0x04) ||
+                           (RadioBandMod::isLoRa(ModParams->radio_type) && ModParams->bw == 0x07)),
                           OtaGetUidSeed());
 ${old_fhss_band}")
     set(old_fhss_rand "FHSSrandomiseFHSSsequence(OtaGetUidSeed());")
@@ -1068,7 +1076,7 @@ if(SIW917_ELRS_RADIO_LR2021)
     if(NOT _flrc_n EQUAL 1)
         message(FATAL_ERROR "LR2021 FLRC: RATE_MAX patch no longer matches ${ELRS_UPSTREAM_DIR}/include/common.h")
     endif()
-    string(REPLACE "#define RATE_MAX 20" "#define RATE_MAX 27 // + 7 LR2021 FLRC rates (SiW917 build copy)" _flrc_text "${_flrc_text}")
+    string(REPLACE "#define RATE_MAX 20" "#define RATE_MAX 29 // LR2021 FLRC and 1 MHz LoRa" _flrc_text "${_flrc_text}")
     string(REGEX MATCHALL "RATE_LORA_DUAL_150HZ," _flrc_hits "${_flrc_text}")
     list(LENGTH _flrc_hits _flrc_n)
     string(REGEX MATCH "RATE_LORA_DUAL_150HZ,[\r\n]+} expresslrs_RFrates_e" _flrc_whole "${_flrc_text}")
@@ -1076,7 +1084,7 @@ if(SIW917_ELRS_RADIO_LR2021)
         message(FATAL_ERROR "LR2021 FLRC: rate enum patch no longer matches ${ELRS_UPSTREAM_DIR}/include/common.h")
     endif()
     string(REGEX REPLACE "RATE_LORA_DUAL_150HZ,[\r\n]+} expresslrs_RFrates_e"
-        "RATE_LORA_DUAL_150HZ,\n\n    // SiW917 firmware only: LR2021 FLRC on sub-GHz (as src/elrs_cpp/include/common.h)\n    RATE_FLRC_900_500HZ = 200,\n    RATE_FLRC_900_333HZ_8CH,\n    RATE_FLRC_900_1000HZ,\n} expresslrs_RFrates_e"
+        "RATE_LORA_DUAL_150HZ,\n\n    // SiW917 custom LR2021 modes\n    RATE_FLRC_900_500HZ = 200,\n    RATE_FLRC_900_333HZ_8CH,\n    RATE_FLRC_900_1000HZ,\n    RATE_LORA_900_250HZ_1MHZ = 203,\n    RATE_LORA_2G4_500HZ_1MHZ = 204,\n} expresslrs_RFrates_e"
         _flrc_text "${_flrc_text}")
     file(WRITE "${_flrc_out}/include/common.h" "${_flrc_text}")
     list(TRANSFORM ELRS_UPSTREAM_INCLUDE_DIRS REPLACE "^${ELRS_UPSTREAM_DIR}/include$" "${_flrc_out}/include")
@@ -1094,14 +1102,18 @@ if(SIW917_ELRS_RADIO_LR2021)
     {24, RadioBandMod::Combined::FLRC_900, RATE_FLRC_900_500HZ,      0x07, 0x05, 0x01, 32, 0x07, 0x05, 0x01, 32, TLM_RATIO_1_128, 2, 2000, OTA4_PACKET_SIZE, 1},
     {25, RadioBandMod::Combined::FLRC_900, RATE_FLRC_900_333HZ_8CH,  0x07, 0x05, 0x01, 32, 0x07, 0x05, 0x01, 32, TLM_RATIO_1_128, 2, 3003, OTA8_PACKET_SIZE, 1},
     // 650 kbps (0x04), BT 0.5, CR 3/4
-    {26, RadioBandMod::Combined::FLRC_900, RATE_FLRC_900_1000HZ,     0x04, 0x05, 0x01, 32, 0x04, 0x05, 0x01, 32, TLM_RATIO_1_128, 2, 1000, OTA4_PACKET_SIZE, 1}")
+    {26, RadioBandMod::Combined::FLRC_900, RATE_FLRC_900_1000HZ,     0x04, 0x05, 0x01, 32, 0x04, 0x05, 0x01, 32, TLM_RATIO_1_128, 2, 1000, OTA4_PACKET_SIZE, 1},
+    {27, RadioBandMod::Combined::LORA_900, RATE_LORA_900_250HZ_1MHZ, 0x07, 5, 4, 8, 0x07, 5, 4, 8, TLM_RATIO_1_64, 4, 4000, OTA4_PACKET_SIZE, 1},
+    {28, RadioBandMod::Combined::LORA_2G4, RATE_LORA_2G4_500HZ_1MHZ, 0x07, 5, 6, 12, 0x07, 5, 6, 12, TLM_RATIO_1_128, 4, 2000, OTA4_PACKET_SIZE, 1}")
     set(_flrc_perf "{20, -104,   389, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
     {21, -104,   389, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
     {22, -104,   389, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
     {23, -104,   389, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
     {24, -111,   812, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
     {25, -111,  1015, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
-    {26, -107,   325, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE}")
+    {26, -107,   325, 2500, 2500,   3,  5000, DYNPOWER_SNR_THRESH_NONE, DYNPOWER_SNR_THRESH_NONE},
+    {27, -107, 1608, 3500, 2500, 600, 5000, SNR_SCALE(1), SNR_SCALE(3.0)},
+    {28, -104, 1225, 2500, 2500, 3, 5000, SNR_SCALE(5), SNR_SCALE(9.5)}")
     file(READ "${ELRS_COMMON_SOURCE}" _flrc_text)
     set(_flrc_re_cfg "(\\{19, RadioBandMod::Combined::LORA_DUAL, RATE_LORA_DUAL_100HZ_8CH,[^\n]*\\})\\};")
     set(_flrc_re_perf "(\\{19, -112,  7456,[^\n]*\\})\\};")
@@ -1124,6 +1136,14 @@ if(SIW917_ELRS_RADIO_LR2021)
         "\\1,\n    // LR2021 FLRC 2.4 GHz (upstream ExpressLRS 4.2): 650 kbps (0x04), BT 1.0 (0x07), CR 1/2 (0x00)\n    ${_flrc_rows}};"
         _flrc_text "${_flrc_text}")
     string(REGEX REPLACE "${_flrc_re_perf}" "\\1,\n    ${_flrc_perf}};" _flrc_text "${_flrc_text}")
+    string(REPLACE "#include \"OTA.h\"" "#include \"OTA.h\"\n#include \"options.h\"" _flrc_text "${_flrc_text}")
+    string(REPLACE "return (eRate == RATE_LORA_900_25HZ) ? RATE_MAX - 1 : 0;" "return (eRate == RATE_LORA_900_25HZ) ? 7 : 0;" _flrc_text "${_flrc_text}")
+    string(REPLACE "    // Dual Band modes not supported for hardware with only a single LR1121"
+        "    if (ModParams->enum_rate == RATE_LORA_900_250HZ_1MHZ && firmwareOptions.domain != 1) return false;\n    // Dual Band modes not supported for hardware with only a single LR1121"
+        _flrc_text "${_flrc_text}")
+    string(REGEX REPLACE "uint8_t get_elrs_HandsetRate_max\\([^\n]*\\)\n\\{[^}]*\\}[^}]*\\}"
+        "uint8_t get_elrs_HandsetRate_max(uint8_t rateIndex, uint32_t minInterval)\n{\n    if (rateIndex >= RATE_MAX) rateIndex = 0;\n    const auto band = ExpressLRS_AirRateConfig[rateIndex].radio_type;\n    uint8_t fallback = rateIndex;\n    uint32_t slowest = 0;\n    for (uint8_t n = 0; n < RATE_MAX; ++n) {\n        uint8_t i = (rateIndex + n) % RATE_MAX;\n        const auto &m = ExpressLRS_AirRateConfig[i];\n        if (!RadioBandMod::isSameBand(band, m.radio_type) || !isSupportedRFRate(i)) continue;\n        uint32_t interval = m.interval * m.numOfSends;\n        if (interval >= minInterval) return i;\n        if (interval > slowest) { slowest = interval; fallback = i; }\n    }\n    return fallback;\n}"
+        _flrc_text "${_flrc_text}")
     file(WRITE "${_flrc_out}/common.cpp" "${_flrc_text}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ELRS_COMMON_SOURCE}")
 
@@ -1135,7 +1155,7 @@ if(SIW917_ELRS_RADIO_LR2021)
     endif()
     # Menu entries run from the highest rate index down, so index 26 first.
     string(REPLACE "${_flrc_old}"
-        "\"900 F1000(-107dBm);900 F333 Full(-111dBm);900 F500(-111dBm);D250(-104dBm);D500(-104dBm);F500(-104dBm);F1000(-104dBm);100Hz Full(-112dBm);150Hz(-112dBm);\""
+        "\"500/1MHz(-104dBm);250/1MHz(-107dBm);900 F1000(-107dBm);900 F333 Full(-111dBm);900 F500(-111dBm);D250(-104dBm);D500(-104dBm);F500(-104dBm);F1000(-104dBm);100Hz Full(-112dBm);150Hz(-112dBm);\""
         _flrc_text "${_flrc_text}")
     file(WRITE "${_flrc_out}/TXModuleParameters.cpp" "${_flrc_text}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ELRS_TX_MODULE_PARAMETERS_SOURCE}")
@@ -1281,6 +1301,13 @@ if(SIW917_ELRS_TARGET_TX AND SIW917_ELRS_USE_UPSTREAM_TX_MAIN)
         "${ELRS_UPSTREAM_DIR}/lib/Handset"
     )
     set(ELRS_UPSTREAM_SOURCE_INCLUDE_OPTIONS "")
+    # The overlay and upstream scheduler must agree on CRSF object layouts,
+    # while the actual timer and queued connector remain SiW917-owned.
+    set(_siw917_queue_headers "${CMAKE_CURRENT_BINARY_DIR}/siw917_queue_headers")
+    file(MAKE_DIRECTORY "${_siw917_queue_headers}")
+    configure_file("../src/elrs_cpp/lib/tx-crsf/TXOTAConnector.h"
+        "${_siw917_queue_headers}/TXOTAConnector.h" COPYONLY)
+    list(APPEND ELRS_UPSTREAM_SOURCE_INCLUDE_OPTIONS -iquote "${_siw917_queue_headers}")
     foreach(dir IN LISTS ELRS_UPSTREAM_SOURCE_INCLUDE_DIRS)
         list(APPEND ELRS_UPSTREAM_SOURCE_INCLUDE_OPTIONS -iquote "${dir}")
     endforeach()
@@ -1301,7 +1328,13 @@ if(SIW917_ELRS_TARGET_TX AND SIW917_ELRS_USE_UPSTREAM_TX_MAIN)
         ${ELRS_TX_UPSTREAM_EXTRA_SOURCES}
         ${ELRS_CPP_SOURCES}
         "../src/mlrs_ota/mlrs_mbridge.cpp"
+        "../src/siw917_fhss_wide.cpp"
         APPEND PROPERTY COMPILE_OPTIONS ${ELRS_UPSTREAM_SOURCE_INCLUDE_OPTIONS}
+    )
+    set_property(SOURCE "../src/mlrs_ota/mlrs_ota.cpp" "../src/mlrs_ota/mlrs_bind.cpp"
+        APPEND PROPERTY COMPILE_OPTIONS
+        -iquote "${CMAKE_CURRENT_SOURCE_DIR}/../src/elrs_cpp/hal"
+        ${ELRS_UPSTREAM_SOURCE_INCLUDE_OPTIONS}
     )
     set_property(SOURCE
         "${ELRS_UPSTREAM_DIR}/lib/MAVLink/MAVLink.cpp"

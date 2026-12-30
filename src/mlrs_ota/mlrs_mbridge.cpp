@@ -6,6 +6,7 @@
 #include "targets.h"
 #include "CRSFEndpoint.h"
 #include "CRSFRouter.h"
+#include "TXOTAConnector.h"
 #include "POWERMGNT.h"
 #include "crsf_protocol.h"
 #include "siw917_mavlink_backpack.h"
@@ -17,6 +18,7 @@
 #include <string.h>
 
 extern CRSFRouter crsfRouter;
+extern TXOTAConnector otaConnector;
 
 #define MBRIDGE_STX1 'O'
 #define MBRIDGE_STX2 'W'
@@ -73,8 +75,13 @@ struct ParamDef {
 
 static const ParamDef kParams[MLRS_P_COUNT] = {
     {MBRIDGE_PARAM_TYPE_STR6, "Bind Phrase", "", "", 0, 0, MSK_ALL, 0},
+#if MLRS_HAVE_FLRC
+    {MBRIDGE_PARAM_TYPE_LIST, "Mode", "50 Hz,31 Hz,19 Hz,FLRC111,FLRC50,19 Hz 7x,LoRa 1MHz",
+     "", 0, 6, MSK_ALL, 1},
+#else
     {MBRIDGE_PARAM_TYPE_LIST, "Mode", "50 Hz,31 Hz,19 Hz,FLRC,FSK,19 Hz 7x",
      "", 0, 5, MSK_ALL, 1},
+#endif
     {MBRIDGE_PARAM_TYPE_LIST, "RF Band",
      "2.4,915 FCC,868,433,70,866 IN,915+2.4,868+2.4", "", 0, 7, 0x0003, 1},
     {MBRIDGE_PARAM_TYPE_LIST, "RF Ortho", "off,1/3,2/3,3/3", "", 0, 3, MSK_HIDE,
@@ -183,6 +190,10 @@ static void copy_pad(char *dst, const char *src, uint8_t n) {
 static uint8_t native_mode() {
   const uint8_t band = mlrs_ota_get_band();
   const uint8_t rate = mlrs_ota_get_rate();
+#if MLRS_HAVE_FLRC
+  if (rate == MLRS_RATE_FLRC) return 3;
+  if (rate == MLRS_RATE_1MHZ) return 6;
+#endif
   if (band == MLRS_BAND_24) {
     return rate;
   }
@@ -230,7 +241,11 @@ static uint16_t param_mask(uint8_t idx) {
   }
   switch (idx) {
   case MLRS_P_MODE:
+#if MLRS_HAVE_FLRC
+    return (mlrs_ota_get_band() == MLRS_BAND_24) ? 0x004F : 0x005E;
+#else
     return (mlrs_ota_get_band() == MLRS_BAND_24) ? 0x0007 : 0x0016;
+#endif
   case MLRS_P_RX_ACTIVE:
     return (uint16_t)(1u << (uint8_t)g_val[MLRS_P_RX_PROTOCOL]);
   default:
@@ -359,6 +374,8 @@ static void queue_param_items(uint8_t idx) {
   item[1] = p->type;
   copy_pad(reinterpret_cast<char *>(item + 2), p->name, 16);
   if (p->type == MBRIDGE_PARAM_TYPE_STR6) {
+    if (idx == MLRS_P_BIND && !g_bind_apply_pending && !mlrs_ota_bind_change_pending())
+      mlrs_bind_get_phrase(g_bind);
     copy_pad(reinterpret_cast<char *>(item + 18), g_bind, 6);
   } else {
     item[18] = param_value(idx);
@@ -403,6 +420,10 @@ static void queue_param_items(uint8_t idx) {
 
 static bool apply_mode(uint8_t mode) {
   uint8_t rate;
+#if MLRS_HAVE_FLRC
+  if (mode == 3) return mlrs_ota_set_rate(MLRS_RATE_FLRC);
+  if (mode == 6) return mlrs_ota_set_rate(MLRS_RATE_1MHZ);
+#endif
   if (mlrs_ota_get_band() == MLRS_BAND_24) {
     if (mode > 2) {
       return false;
@@ -436,6 +457,11 @@ static void apply_param_set(const uint8_t *pl, uint8_t len) {
     return;
   }
   if (idx == MLRS_P_BIND) {
+    if (len < 7) return;
+    if (mlrs_ota_is_active()) {
+      (void)mlrs_ota_request_bind_change(reinterpret_cast<const char *>(pl + 1), 6);
+      return;
+    }
     copy_pad(g_bind, reinterpret_cast<const char *>(pl + 1), 6);
     g_bind[6] = 0;
     /* Send the new phrase on the current UID/keys/hops first. Applying it
@@ -557,7 +583,13 @@ class MlrsMbridgeEndpoint final : public CRSFEndpoint {
 public:
   MlrsMbridgeEndpoint() : CRSFEndpoint(CRSF_ADDRESS_RESERVED1) {}
 
+#if defined(SIW917_ELRS_USE_UPSTREAM_TX_MAIN)
+  bool handleRaw(const CRSFConnector *connector, const crsf_header_t *message) override {
+    // Reject mBridge commands originating from RF telemetry.
+    if (connector == &otaConnector) return false;
+#else
   bool handleRaw(const crsf_header_t *message) override {
+#endif
     if (message == nullptr || !mlrs_ota_is_active()) {
       return false;
     }
@@ -565,6 +597,7 @@ public:
       return false;
     }
     const uint8_t *raw = reinterpret_cast<const uint8_t *>(message);
+    if (message->frame_size < 5 || message->frame_size > CRSF_MAX_PACKET_LEN - 2) return true;
     const uint8_t body = (uint8_t)(message->frame_size - 2);
     if (body < 3) {
       return true;

@@ -37,8 +37,6 @@ bool TXOTAConnector::queuePayload(const uint8_t *payload, uint8_t length) {
 }
 
 void TXOTAConnector::pumpSender() {
-  static bool transferActive = false;
-
   if (transferActive) {
     unlockMessage();
     transferActive = false;
@@ -78,6 +76,7 @@ bool TXOTAConnector::takeQueuedPayload(uint8_t *out, uint8_t *len,
 void TXOTAConnector::resetOutputQueue() {
   outputQueue.flush();
   currentTransmissionLength = 0;
+  transferActive = false;
 }
 
 void TXOTAConnector::unlockMessage() {
@@ -92,7 +91,9 @@ void TXOTAConnector::unlockMessage() {
 }
 
 void TXOTAConnector::forwardMessage(const crsf_header_t *message) {
-  if (connectionState != connected) {
+  if (connectionState != connected || message == nullptr ||
+      message->frame_size < 2 ||
+      message->frame_size > ELRS_DATA_UL_BUFFER - CRSF_FRAME_NOT_COUNTED_BYTES) {
     return;
   }
 

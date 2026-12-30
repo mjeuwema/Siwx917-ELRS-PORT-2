@@ -36,8 +36,8 @@ const unsigned char target_name[] = "SiW917_ELRS_TX";
 const unsigned char target_name[] = "SiW917_ELRS_RX";
 #endif
 const uint8_t target_name_size = sizeof(target_name) - 1;
-const char commit[] = "dev";
-const char version[] = "4.0.0";
+const char commit[] = "593b24a";
+const char version[] = "4.2.0-RC1";
 
 // WiFi configuration defaults (not used on SiW917 in same way as ESP)
 const char *wifi_hostname = "elrs_siw917";

@@ -1,4 +1,8 @@
-# ExpressLRS 4.0 Receiver - SiWx917 + LR1121
+# SiWx917 ExpressLRS 4.2.0-RC1 / encrypted mLRS TX port
+
+**Current build:** see [ELRS420_RELEASE.md](ELRS420_RELEASE.md) for the
+supported boards, upstream preparation, SDK requirements and test status.
+The older receiver instructions below are retained as historical reference.
 
 An ExpressLRS 4.0 compatible receiver implementation for the Silicon Labs SiWx917 SoC with Semtech LR1121 radio module.
 

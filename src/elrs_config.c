@@ -497,6 +497,7 @@ int elrs_config_reset(void)
   
   /* Delete existing config */
   (void)elrs_config_clear_mlrs_secret();
+  (void)elrs_config_mlrs_bind_journal_clear();
   status = nvm3_deleteObject(nvm3_defaultHandle, NVM3_KEY_ELRS_CONFIG);
   if (status != ECODE_NVM3_OK && status != ECODE_NVM3_ERR_KEY_NOT_FOUND) {
     DEBUGOUT("[Config] WARNING: Failed to delete old config: 0x%lX\n", (unsigned long)status);
@@ -517,7 +518,9 @@ int elrs_config_set_uid(const uint8_t uid[6])
   }
 
   if (memcmp(g_config.uid, uid, 6) != 0) {
-    (void)elrs_config_clear_mlrs_secret();
+    uint8_t source = 0;
+    if (elrs_config_get_mlrs_key_source(&source) != 0 || source != 2U)
+      (void)elrs_config_clear_mlrs_secret();
   }
   
   memcpy(g_config.uid, uid, 6);
@@ -550,6 +553,45 @@ int elrs_config_get_mlrs_secret(uint8_t out[MLRS_CONFIG_SECRET_LEN])
 {
   /* PUF key code when available, else plain (mlrs_key_store.c). */
   return mlrs_key_store_get(out);
+}
+
+int elrs_config_mlrs_bind_journal_read(mlrs_bind_journal_t *record)
+{
+  size_t len = 0;
+  uint32_t type;
+  if (!record || nvm3_getObjectInfo(nvm3_defaultHandle, NVM3_KEY_MLRS_BIND_JOURNAL,
+                                    &type, &len) != ECODE_NVM3_OK || len != sizeof(*record)) return -1;
+  if (nvm3_readData(nvm3_defaultHandle, NVM3_KEY_MLRS_BIND_JOURNAL, record,
+                    sizeof(*record)) != ECODE_NVM3_OK || record->magic != 0x4D425234U ||
+      record->committed > 1 || record->candidate[6] ||
+      record->previous_phrase[ELRS_BIND_PHRASE_MAX]) return -1;
+  return 0;
+}
+
+int elrs_config_mlrs_bind_journal_write(const mlrs_bind_journal_t *record)
+{
+  return nvm3_writeData(nvm3_defaultHandle, NVM3_KEY_MLRS_BIND_JOURNAL,
+                        record, sizeof(*record)) == ECODE_NVM3_OK ? 0 : -1;
+}
+
+int elrs_config_mlrs_bind_journal_clear(void)
+{
+  Ecode_t rc = nvm3_deleteObject(nvm3_defaultHandle, NVM3_KEY_MLRS_BIND_JOURNAL);
+  return rc == ECODE_NVM3_OK || rc == ECODE_NVM3_ERR_KEY_NOT_FOUND ? 0 : -1;
+}
+
+int elrs_config_mlrs_commit_identity(const uint8_t uid[6], const char *phrase)
+{
+  // Keep the provisioned key and key source intact across UID changes.
+  elrs_config_t previous = g_config;
+  char previous_phrase[ELRS_BIND_PHRASE_MAX + 1] = {0};
+  (void)elrs_config_get_bind_phrase(previous_phrase, sizeof(previous_phrase));
+  memcpy(g_config.uid, uid, 6);
+  g_config.flags |= ELRS_CONFIG_FLAG_BOUND;
+  if (elrs_config_set_bind_phrase(phrase) == 0 && elrs_config_save() == 0) return 0;
+  g_config = previous;
+  (void)elrs_config_set_bind_phrase(previous_phrase);
+  return -1;
 }
 
 int elrs_config_set_mlrs_secret(const uint8_t in[MLRS_CONFIG_SECRET_LEN])

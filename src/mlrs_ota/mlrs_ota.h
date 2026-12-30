@@ -36,17 +36,17 @@ extern "C" {
 #define MLRS_RATE_31HZ 0
 #define MLRS_RATE_19HZ 1
 #define MLRS_RATE_FSK50 2
-/* FLRC needs the LR2021 (the LR1121 has no FLRC modem). The rate index
- * travels in a 2-bit frame field, so 4 rates per band is the most. On 915 MHz
+/* Protocol v4 extends the uplink rate field to three bits. On 915 MHz
  * LR2021 builds replace FSK50 (rate 2) with FLRC50, which has the same 50 Hz
  * frame rate and 6 dB more sensitivity, and rate 3 is FLRC111 (650 kbps).
  * On 2.4 GHz rate 3 is FLRC111. */
 #if defined(SIW917_ELRS_RADIO_LR2021) && SIW917_ELRS_RADIO_LR2021
 #define MLRS_HAVE_FLRC 1
 #define MLRS_RATE_FLRC 3
-#define MLRS_RATE_COUNT 4
-#define MLRS_OTA_RATE_OPTIONS_915 "31Hz;19Hz;FLRC50;FLRC111"
-#define MLRS_OTA_RATE_OPTIONS_24 "50Hz;31Hz;19Hz;FLRC111"
+#define MLRS_RATE_1MHZ 4
+#define MLRS_RATE_COUNT 5
+#define MLRS_OTA_RATE_OPTIONS_915 "31Hz;19Hz;FLRC50;FLRC111;31Hz/1MHz"
+#define MLRS_OTA_RATE_OPTIONS_24 "50Hz;31Hz;19Hz;FLRC111;50Hz/1MHz"
 #else
 #define MLRS_HAVE_FLRC 0
 #define MLRS_RATE_COUNT 3
@@ -64,6 +64,9 @@ extern "C" {
 
 bool mlrs_ota_is_active(void);
 bool mlrs_ota_is_connected(void);
+bool mlrs_ota_rc_is_fresh(void);
+bool mlrs_ota_request_bind_change(const char *phrase, uint8_t len);
+bool mlrs_ota_bind_change_pending(void);
 void mlrs_ota_hop_skip_info(uint8_t *skip_count, uint8_t *hop_count,
                             uint32_t *mask);
 void mlrs_ota_link_rate_info(uint8_t *rate, uint8_t *band, uint8_t *ul_plen,

@@ -54,6 +54,7 @@ extern "C" {
 #define NVM3_KEY_ELRS_BIND_PHRASE 0x00006  /* Full ELRS bind phrase string */
 #define NVM3_KEY_MLRS_KEY_SOURCE 0x00007   /* Origin of the mLRS key (1 byte) */
 #define NVM3_KEY_MLRS_SECRET_PUF 0x00008   /* mLRS key as PUF key code (mlrs_key_store.c) */
+#define NVM3_KEY_MLRS_BIND_JOURNAL 0x0000A /* separate from wrapped key (9) */
 #define MLRS_CONFIG_SECRET_LEN   32
 #define ELRS_BIND_PHRASE_MAX     63
 
@@ -258,6 +259,19 @@ int elrs_config_get_mlrs_key_source(uint8_t *out);
 int elrs_config_set_mlrs_key_source(uint8_t source);
 int elrs_config_set_bind_phrase(const char *phrase);
 int elrs_config_get_bind_phrase(char *out, size_t max);
+typedef struct {
+  uint32_t magic;
+  uint8_t committed;
+  uint8_t band;
+  uint8_t rate;
+  uint8_t previous_uid[6];
+  char previous_phrase[ELRS_BIND_PHRASE_MAX + 1];
+  char candidate[7];
+} mlrs_bind_journal_t;
+int elrs_config_mlrs_bind_journal_read(mlrs_bind_journal_t *record);
+int elrs_config_mlrs_bind_journal_write(const mlrs_bind_journal_t *record);
+int elrs_config_mlrs_bind_journal_clear(void);
+int elrs_config_mlrs_commit_identity(const uint8_t uid[6], const char *phrase);
 
 /**
  * @brief Check if device is bound

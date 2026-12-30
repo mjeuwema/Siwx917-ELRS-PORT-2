@@ -10,6 +10,8 @@ static bool initializeDisabledDevice()
 }
 
 bool webserverPreventAutoStart = false;
+// The SiW917 WiFi OTA service is owned by the application task, not devWIFI.
+volatile bool wifiModeActive = false;
 
 device_t WIFI_device = {
     .initialize = initializeDisabledDevice,

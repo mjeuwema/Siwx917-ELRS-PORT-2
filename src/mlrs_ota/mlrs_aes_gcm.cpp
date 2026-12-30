@@ -664,9 +664,9 @@ void mlrs_gcm_derive(const uint8_t uid[6],
   uint8_t k_up[32];
   uint8_t k_dn[32];
   uint8_t salt_block[32];
-  hkdf_sha256(ikm, sizeof(ikm), "mLRS-R2/uplink", k_up, sizeof(k_up));
-  hkdf_sha256(ikm, sizeof(ikm), "mLRS-R2/dnlink", k_dn, sizeof(k_dn));
-  hkdf_sha256(ikm, sizeof(ikm), "mLRS-R2/ivsalt", salt_block, sizeof(salt_block));
+  hkdf_sha256(ikm, sizeof(ikm), "mLRS-v4/uplink", k_up, sizeof(k_up));
+  hkdf_sha256(ikm, sizeof(ikm), "mLRS-v4/dnlink", k_dn, sizeof(k_dn));
+  hkdf_sha256(ikm, sizeof(ikm), "mLRS-v4/ivsalt", salt_block, sizeof(salt_block));
   ctx_init_with_key(uplink, k_up, salt_block);
   ctx_init_with_key(downlink, k_dn, salt_block);
   memset(ikm, 0, sizeof(ikm));
@@ -680,7 +680,7 @@ void mlrs_gcm_key_id(const uint8_t uid[6],
   uint8_t out[32];
   memcpy(ikm, uid, 6);
   memcpy(ikm + 6, secret, MLRS_GCM_SECRET_LEN);
-  hkdf_sha256(ikm, sizeof(ikm), "mLRS-R2/keyid", out, sizeof(out));
+  hkdf_sha256(ikm, sizeof(ikm), "mLRS-v4/keyid", out, sizeof(out));
   memcpy(id, out, 4);
   memset(ikm, 0, sizeof(ikm));
   memset(out, 0, sizeof(out));

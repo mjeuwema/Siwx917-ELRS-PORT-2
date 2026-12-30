@@ -203,7 +203,9 @@ void LR1121Hal::init() {
 #else
   const bool dioStageReady = false;
 #endif
+#if !defined(SIW917_ELRS_USE_UPSTREAM_TX_MAIN)
   lr1121_dio1_enable();
+#endif
 
   DBGLN("LR1121Hal DIO hot path: %s",
         SIW917_ELRS_TWO_STAGE_DIO_ISR
@@ -226,6 +228,10 @@ void LR1121Hal::end() {
 
   // Deinitialize the C driver
   lr1121_deinit();
+}
+
+void LR1121Hal::enableInterrupts() {
+  lr1121_dio1_enable();
 }
 
 //-----------------------------------------------------------------------------

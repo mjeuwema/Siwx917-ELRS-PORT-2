@@ -18,7 +18,7 @@ extern uint8_t UID[UID_LEN];
 /* Official ELRS 4.1 SetBindPhrase: MD5 of -DMY_BINDING_PHRASE="..." */
 static const uint8_t kElrsKey[] = "-DMY_BINDING_PHRASE=\"";
 
-static void uid_from_elrs_phrase(const char *phrase, uint8_t uid[6]) {
+void mlrs_bind_uid(const char *phrase, uint8_t uid[6]) {
   md5_context_t md5;
   uint8_t digest[16];
   const char quote = '"';
@@ -87,6 +87,7 @@ void mlrs_bind_get_phrase(char out[7]) {
 }
 
 bool mlrs_bind_apply(const char *phrase, uint8_t len) {
+  if (mlrs_ota_is_active() || mlrs_ota_bind_change_pending()) return false;
   char full[ELRS_BIND_PHRASE_MAX + 1];
   memset(full, 0, sizeof(full));
   uint8_t n = 0;
@@ -100,7 +101,7 @@ bool mlrs_bind_apply(const char *phrase, uint8_t len) {
   }
   uint8_t uid[6];
   uint8_t secret[32];
-  uid_from_elrs_phrase(full, uid);
+  mlrs_bind_uid(full, uid);
   secret_from_phrase(full, secret);
 
   char prev[ELRS_BIND_PHRASE_MAX + 1] = {};
@@ -111,25 +112,23 @@ bool mlrs_bind_apply(const char *phrase, uint8_t len) {
     return false;
   }
 
-  memcpy(UID, uid, 6);
-  firmwareOptions.hasUID = (uid[0] | uid[1] | uid[2] | uid[3] | uid[4] |
-                            uid[5]) != 0
-                               ? 1
-                               : 0;
-  memcpy(firmwareOptions.uid, uid, 6);
-  (void)elrs_config_set_uid(uid);
   /* A key provisioned over WiFi is stronger than one derived from a short
    * phrase: keep it (the key ID covers the new UID). Otherwise derive it. */
   uint8_t source = 0;
-  if (!(elrs_config_get_mlrs_key_source(&source) == 0 &&
-        source == MLRS_KEY_SOURCE_PROVISIONED)) {
+  if (elrs_config_get_mlrs_key_source(&source) == 0 &&
+      source == MLRS_KEY_SOURCE_PROVISIONED) {
+    if (elrs_config_mlrs_commit_identity(uid, full) != 0) return false;
+  } else {
+    (void)elrs_config_set_uid(uid);
     (void)elrs_config_set_mlrs_secret(secret);
     (void)elrs_config_set_mlrs_key_source(MLRS_KEY_SOURCE_PHRASE);
   }
   memset(secret, 0, sizeof(secret));
   (void)elrs_config_set_bind_phrase(full);
-  mlrs_ota_reset_replay_window(); /* new key: clear the replay high-water mark */
-  (void)elrs_config_save();
+  if (elrs_config_save() != 0) return false;
+  memcpy(UID, uid, 6);
+  firmwareOptions.hasUID = true;
+  memcpy(firmwareOptions.uid, uid, 6);
   mlrs_ota_on_bind_changed();
   printf("[mLRS] bind phrase '%s' uid=%02X%02X%02X%02X%02X%02X\n", full, uid[0],
          uid[1], uid[2], uid[3], uid[4], uid[5]);

@@ -119,6 +119,8 @@ typedef enum : uint8_t
     RATE_FLRC_900_500HZ = 200,
     RATE_FLRC_900_333HZ_8CH,
     RATE_FLRC_900_1000HZ, // 650 kbps, 740 kHz wide
+    RATE_LORA_900_250HZ_1MHZ = 203,
+    RATE_LORA_2G4_500HZ_1MHZ = 204,
 } expresslrs_RFrates_e;
 
 enum {
@@ -305,7 +307,7 @@ extern SX127xDriver Radio;
 /* Matches the build copy of upstream common.h: 20 LR1121 rates + 4 LR2021
  * FLRC 2.4 GHz rates + 3 sub-GHz FLRC rates (cmake_gcc/CMakeLists.txt,
  * "LR2021 FLRC"). */
-#define RATE_MAX 27
+#define RATE_MAX 29
 #else
 #define RATE_MAX 20
 #endif

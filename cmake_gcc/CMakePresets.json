@@ -27,7 +27,17 @@
         "SIW917_ELRS_CRSF_BENCH_2WIRE": "ON",
         "SIW917_ELRS_TX_PC_BENCH": "OFF",
         "SIW917_ELRS_USE_UPSTREAM_TX_MAIN": "ON",
-        "SIW917_ELRS_UPSTREAM_DIR": "${sourceDir}/../upstream_expresslrs_master/src"
+        "SIW917_ELRS_UPSTREAM_DIR": "${sourceDir}/../upstream_elrs420/src"
+      }
+    },
+    {
+      "name": "tx-devkit-lr2021",
+      "displayName": "Configure SiW917 dev-kit transmitter (LR2021)",
+      "inherits": "tx-clean-port",
+      "binaryDir": "${sourceDir}/build-tx-devkit-lr2021",
+      "cacheVariables": {
+        "SIW917_ELRS_RADIO_LR2021": "ON",
+        "SIW917_BOARD": "devkit"
       }
     },
     {
@@ -41,7 +51,7 @@
         "SIW917_ELRS_CRSF_BENCH_2WIRE": "ON",
         "SIW917_ELRS_TX_PC_BENCH": "OFF",
         "SIW917_ELRS_USE_UPSTREAM_TX_MAIN": "ON",
-        "SIW917_ELRS_UPSTREAM_DIR": "${sourceDir}/../upstream_expresslrs_master/src",
+        "SIW917_ELRS_UPSTREAM_DIR": "${sourceDir}/../upstream_elrs420/src",
         "SIW917_ELRS_RADIO_LR2021": "ON",
         "SIW917_BOARD": "gemini_b0",
         "ELRS_LR2021_EXTERNAL_TCXO": "ON",
@@ -59,7 +69,7 @@
         "SIW917_ELRS_CRSF_BENCH_2WIRE": "ON",
         "SIW917_ELRS_TX_PC_BENCH": "OFF",
         "SIW917_ELRS_USE_UPSTREAM_TX_MAIN": "ON",
-        "SIW917_ELRS_UPSTREAM_DIR": "${sourceDir}/../upstream_expresslrs_master/src",
+        "SIW917_ELRS_UPSTREAM_DIR": "${sourceDir}/../upstream_elrs420/src",
         "SIW917_ELRS_RADIO_LR2021": "ON",
         "SIW917_BOARD": "gemini_qfn",
         "ELRS_LR2021_EXTERNAL_TCXO": "ON",
@@ -77,7 +87,7 @@
         "SIW917_ELRS_CRSF_BENCH_2WIRE": "ON",
         "SIW917_ELRS_TX_PC_BENCH": "OFF",
         "SIW917_ELRS_USE_UPSTREAM_TX_MAIN": "ON",
-        "SIW917_ELRS_UPSTREAM_DIR": "${sourceDir}/../upstream_expresslrs_master/src",
+        "SIW917_ELRS_UPSTREAM_DIR": "${sourceDir}/../upstream_elrs420/src",
         "SIW917_ELRS_RADIO_LR2021": "ON",
         "SIW917_BOARD": "gemini_wio",
         "ELRS_LR2021_EXTERNAL_TCXO": "ON",
@@ -115,6 +125,13 @@
       ]
     },
     {
+      "name": "tx-devkit-lr2021",
+      "displayName": "Build SiW917 dev-kit LR2021 transmitter",
+      "configurePreset": "tx-devkit-lr2021",
+      "configuration": "base",
+      "targets": ["wifi_gspi_merged"]
+    },
+    {
       "name": "tx-gemini-qfn",
       "displayName": "Build Gemini RX/TX QFN transmitter",
       "configurePreset": "tx-gemini-qfn",
@@ -134,6 +151,13 @@
     }
   ],
   "workflowPresets": [
+    {
+      "name": "tx-devkit-lr2021",
+      "steps": [
+        {"type": "configure", "name": "tx-devkit-lr2021"},
+        {"type": "build", "name": "tx-devkit-lr2021"}
+      ]
+    },
     {
       "name": "project",
       "steps": [

@@ -272,6 +272,9 @@ static void handle_param_set(const uint8_t *p, uint8_t plen) {
   }
   float fv = 0;
   memcpy(&fv, p, 4);
+  uint32_t value_bits;
+  memcpy(&value_bits, &fv, sizeof(value_bits));
+  if ((value_bits & 0x7F800000U) == 0x7F800000U) return;
   char id[16];
   memcpy(id, p + 6, 16);
   const int found = find_param(id, -1);
@@ -308,7 +311,7 @@ static void handle_command(uint32_t msgid, const uint8_t *p, uint8_t plen,
     memcpy(&cmd, p + 28, 2);
   }
   uint8_t res = MAV_RESULT_DENIED;
-  const uint32_t want = (uint32_t)p1;
+  const uint32_t want = (p1 >= 0.0f && p1 < 4294967296.0f) ? (uint32_t)p1 : UINT32_MAX;
   if (cmd == MAV_CMD_REQUEST_MESSAGE) {
     if (want == MSG_AUTOPILOT_VERSION || want == 300) {
       g_send_version = true;
@@ -415,10 +418,10 @@ static void finish_frame(void) {
     for_me = (tsys == 0 || tsys == MAV_SYSID) &&
              (tcomp == 0 || tcomp == MAV_COMPID);
   }
-  if (g_enabled && for_me && frame_crc_ok(msgid, v2, plen)) {
+  if (g_enabled && for_me && (!v2 || g_parse[2] == 0) && frame_crc_ok(msgid, v2, plen)) {
     handle_frame(msgid, fp, flen, src_sys, src_comp);
   }
-  if (!g_enabled || !has_tgt || tsys == 0 || !for_me) {
+  if (!g_enabled || !has_tgt || tsys == 0 || !for_me || (v2 && g_parse[2] != 0)) {
     mlrs_mavlinkx_ingest_mav(g_parse, g_parse_n);
   }
   g_parse_n = 0;

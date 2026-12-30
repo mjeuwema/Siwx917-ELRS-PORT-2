@@ -22,4 +22,5 @@ private:
   FIFO<MSP_SERIAL_OUT_FIFO_SIZE> outputQueue;
   uint8_t currentTransmissionBuffer[ELRS_DATA_UL_BUFFER] = {};
   uint8_t currentTransmissionLength = 0;
+  bool transferActive = false;
 };
